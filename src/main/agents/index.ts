@@ -1,0 +1,128 @@
+// Chat agent manager: one session at a time, recreated when the provider or its settings change.
+import { ipcMain, type WebContents } from 'electron'
+import { writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { McpServer } from '@agentclientprotocol/sdk'
+import type { AgentEvent, McpServerConfig, Settings } from '../../shared/types.ts'
+import { dataDir, getSettings } from '../settings.ts'
+import { waitForToolsList } from '../mcp-server.ts'
+import { AgySession } from './agy.ts'
+import { ClaudeSession } from './claude.ts'
+import { type AgentSession, SYSTEM_PROMPT, resolveExecutable } from './common.ts'
+
+export interface AgentHost {
+  mcpUrl: string
+  token: string
+  bridgePath: string
+  version: string
+  target: () => WebContents | null
+}
+
+const home = homedir()
+const appData = process.env.APPDATA ?? join(home, 'AppData', 'Roaming')
+const localAppData = process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local')
+
+export const findClaude = (s: Settings): string | null =>
+  resolveExecutable('claude', s.claudePath, [join(home, '.local', 'bin', 'claude.exe'), join(home, '.local', 'bin', 'claude'), join(appData, 'npm', 'claude.cmd'), join(home, '.claude', 'local', 'claude')])
+
+export const findAgy = (s: Settings): string | null =>
+  resolveExecutable('agy', s.agyPath, [join(home, '.local', 'bin', 'agy.exe'), join(home, '.local', 'bin', 'agy'), join(localAppData, 'Programs', 'agy', 'agy.exe'), join(appData, 'npm', 'agy.cmd')])
+
+const toAcp = (m: McpServerConfig): McpServer =>
+  m.type === 'http'
+    ? { type: 'http', name: m.name, url: m.url ?? '', headers: Object.entries(m.headers ?? {}).map(([name, value]) => ({ name, value })) }
+    : { name: m.name, command: m.command ?? '', args: m.args ?? [], env: Object.entries(m.env ?? {}).map(([name, value]) => ({ name, value })) }
+
+const toClaude = (m: McpServerConfig): Record<string, unknown> =>
+  m.type === 'http' ? { type: 'http', url: m.url, headers: m.headers ?? {} } : { command: m.command, args: m.args ?? [], env: m.env ?? {} }
+
+let session: AgentSession | null = null
+let sessionKey = ''
+let claudeId: string | undefined // keeps the Claude conversation across model/effort changes
+
+function createSession(host: AgentHost, s: Settings, emit: (e: AgentEvent) => void): AgentSession {
+  const cwd = dataDir('agent')
+  const extra = s.extraMcpServers.filter((m) => m.enabled && m.name && m.name !== 'cutwise')
+  if (s.provider === 'agy') {
+    const exe = findAgy(s)
+    if (!exe) throw new Error('Antigravity CLI (agy) was not found. Install it, or set its path in Settings.')
+    return new AgySession({
+      exe,
+      model: s.agyModel,
+      cwd,
+      version: host.version,
+      mcpHttp: { type: 'http', name: 'cutwise', url: host.mcpUrl, headers: [{ name: 'Authorization', value: `Bearer ${host.token}` }] },
+      mcpStdio: {
+        name: 'cutwise',
+        command: process.execPath,
+        args: [host.bridgePath, host.mcpUrl],
+        env: [
+          { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+          { name: 'CUTWISE_MCP_TOKEN', value: host.token }
+        ]
+      },
+      extraMcp: extra.map(toAcp),
+      systemPrompt: SYSTEM_PROMPT,
+      autoApprove: s.autoApproveAgentTools,
+      waitForTools: waitForToolsList,
+      emit
+    })
+  }
+  const exe = findClaude(s)
+  if (!exe) throw new Error('Claude Code (claude) was not found. Install it from https://claude.com/product/claude-code, or set its path in Settings.')
+  const mcpConfigPath = join(cwd, 'claude-mcp.json')
+  const servers = { cutwise: { type: 'http', url: host.mcpUrl, headers: { Authorization: `Bearer ${host.token}` } }, ...Object.fromEntries(extra.map((m) => [m.name, toClaude(m)])) }
+  writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: servers }, null, 2))
+  const systemPromptPath = join(cwd, 'system-prompt.md')
+  writeFileSync(systemPromptPath, `${SYSTEM_PROMPT}\n\nYou may use Glob and Read to find or look at media files on the user's computer when they mention folders or files.`)
+  const claude = new ClaudeSession({
+    exe,
+    model: s.claudeModel,
+    effort: s.claudeEffort,
+    mcpConfigPath,
+    systemPromptPath,
+    allowedTools: ['mcp__cutwise', 'Glob', 'Read', ...extra.map((m) => `mcp__${m.name}`)],
+    cwd,
+    emit,
+    resumeId: claudeId
+  })
+  claudeId = claude.sessionId
+  return claude
+}
+
+export function registerAgentIpc(host: AgentHost): void {
+  const emit = (e: AgentEvent): void => {
+    const wc = host.target()
+    if (wc && !wc.isDestroyed()) wc.send('agent:event', e)
+  }
+  ipcMain.handle('agent:send', async (_e, text: string) => {
+    const s = getSettings()
+    const key = JSON.stringify([s.provider, s.claudeModel, s.claudeEffort, s.agyModel, s.claudePath, s.agyPath, s.extraMcpServers, s.autoApproveAgentTools])
+    if (session && key !== sessionKey) {
+      session.dispose()
+      session = null
+    }
+    try {
+      session ??= createSession(host, s, emit)
+    } catch (e) {
+      emit({ kind: 'error', message: e instanceof Error ? e.message : String(e) })
+      emit({ kind: 'status', status: 'idle' })
+      return
+    }
+    sessionKey = key
+    await session.send(String(text))
+  })
+  ipcMain.handle('agent:cancel', () => session?.cancel())
+  ipcMain.handle('agent:reset', () => {
+    session?.dispose()
+    session = null
+    claudeId = undefined
+  })
+  ipcMain.on('agent:permission', (_e, requestId: string, optionId: string | null) => session?.respondPermission(requestId, optionId))
+}
+
+export function disposeAgent(): void {
+  session?.dispose()
+  session = null
+}

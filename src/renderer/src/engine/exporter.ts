@@ -1,0 +1,155 @@
+// Export: renders every frame with the same compositor as the preview, using exact frames
+// decoded by ffmpeg (frame readers) for video, and lets ffmpeg mix the soundtrack.
+import type { AudioMixInput, Clip, Project } from '../../../shared/types.ts'
+import { clipEnd, projectDuration, timelineToSource } from '../../../shared/ops.ts'
+import { projectState, setUi, uiState } from '../store.ts'
+import { imageEl } from './media-pool.ts'
+import { handleAfter, renderFrame, type Drawable } from './render.ts'
+
+export interface ExportRequest {
+  outPath: string
+  crf?: number
+  fps?: number
+  width?: number
+  height?: number
+  start?: number
+  end?: number
+}
+
+let cancelRequested = false
+let running = false
+export const exportRunning = (): boolean => running
+export function cancelExport(): void {
+  cancelRequested = true
+}
+
+const even = (v: number): number => Math.max(2, Math.round(v / 2) * 2)
+
+export function audioPlan(p: Project, start: number, end: number): AudioMixInput[] {
+  const out: AudioMixInput[] = []
+  for (const c of p.clips) {
+    if (c.type !== 'video' && c.type !== 'audio') continue
+    const asset = p.assets.find((a) => a.id === c.assetId)
+    const track = p.tracks.find((t) => t.id === c.trackId)
+    if (!asset || !track || !asset.hasAudio || c.muted || c.freeze || track.muted) continue
+    const a = Math.max(c.start, start)
+    const b = Math.min(clipEnd(c), end)
+    if (b - a < 0.01) continue
+    const offset = a - c.start
+    const speed = c.speed ?? 1
+    out.push({
+      path: asset.path,
+      srcIn: timelineToSource(c, a),
+      srcDuration: (b - a) * speed,
+      start: a - start,
+      duration: b - a,
+      speed,
+      volume: (c.volume ?? 1) * track.volume,
+      volumeKeyframes: c.keyframes?.volume?.map((k) => ({ ...k, t: k.t - offset })),
+      fadeIn: offset < 0.001 ? (c.fadeIn ?? 0) : 0,
+      fadeOut: clipEnd(c) - b < 0.001 ? (c.fadeOut ?? 0) : 0
+    })
+  }
+  return out
+}
+
+/** Render the project to an MP4. Progress goes to uiState.exportJob. Resolves with the output path. */
+export async function exportVideo(req: ExportRequest): Promise<string> {
+  if (running) throw new Error('An export is already running.')
+  const p = structuredClone(projectState.get())
+  const W = even(req.width ?? p.width)
+  const H = even(req.height ?? Math.round((p.height * W) / p.width))
+  const fps = req.fps ?? p.fps
+  const start = Math.max(0, req.start ?? 0)
+  const end = Math.min(projectDuration(p), req.end ?? projectDuration(p))
+  const duration = end - start
+  if (duration <= 0.04) throw new Error('Nothing to export: the timeline is empty.')
+  running = true
+  cancelRequested = false
+  setUi({ exportJob: { status: 'running', progress: 0, outPath: req.outPath } })
+  const api = window.api
+  const readers = new Map<string, string>()
+  let job: string | null = null
+  try {
+    job = await api.exportStart({ outPath: req.outPath, width: W, height: H, fps, duration, crf: req.crf ?? 18 }, audioPlan(p, start, end))
+    const canvas = document.createElement('canvas')
+    canvas.width = W
+    canvas.height = H
+    const ctx = canvas.getContext('2d', { alpha: false })!
+    const scale = W / p.width
+    await document.fonts.ready
+    for (const a of p.assets) if (a.kind === 'image' && p.clips.some((c) => c.assetId === a.id)) await imageEl(a).decode().catch(() => undefined)
+    const total = Math.max(1, Math.round(duration * fps))
+    const videos = p.clips.filter((c) => c.type === 'video')
+    const handles = new Map(videos.map((c) => [c.id, handleAfter(p, c)]))
+    for (let i = 0; i < total; i++) {
+      if (cancelRequested) throw new Error('cancelled')
+      const t = start + i / fps
+      const frames = new Map<string, ImageBitmap>()
+      for (const c of videos) {
+        const h = handles.get(c.id) ?? 0
+        const visible = t >= c.start && t < clipEnd(c) + h
+        const id = readers.get(c.id)
+        if (!visible) {
+          if (id && t >= clipEnd(c) + h) {
+            void api.frameReaderClose(id)
+            readers.delete(c.id)
+          }
+          continue
+        }
+        const readerId = id ?? (await openReader(p, c, h, t, fps, W, H))
+        readers.set(c.id, readerId)
+        // reader frame k is source time from + k * speed / fps; take the frame showing at t, as the preview does
+        const local = Math.floor(((timelineToSource(c, t) - (readerStart.get(readerId) ?? 0)) / (c.speed ?? 1)) * fps + 1e-6)
+        const buf = await api.frameReaderNext(readerId, c.freeze ? 0 : Math.max(0, local))
+        if (buf) frames.set(c.id, await createImageBitmap(new Blob([buf as BlobPart], { type: 'image/jpeg' })))
+      }
+      renderFrame(ctx, p, t, {
+        scale,
+        projectDuration: projectDuration(p),
+        media: (c: Clip, a): Drawable | null => (c.type === 'image' ? imageEl(a) : (frames.get(c.id) ?? null))
+      })
+      for (const b of frames.values()) b.close()
+      const blob = await new Promise<Blob>((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('frame encode failed'))), 'image/jpeg', 0.93))
+      await api.exportFrame(job, await blob.arrayBuffer())
+      if (i % 5 === 0) setUi({ exportJob: { status: 'running', progress: i / total, outPath: req.outPath } })
+    }
+    for (const id of readers.values()) void api.frameReaderClose(id)
+    readers.clear()
+    setUi({ exportJob: { status: 'running', progress: 0.999, outPath: req.outPath, message: 'Finishing…' } })
+    const out = await api.exportFinish(job)
+    setUi({ exportJob: { status: 'done', progress: 1, outPath: out } })
+    return out
+  } catch (e) {
+    for (const id of readers.values()) void api.frameReaderClose(id)
+    if (job) await api.exportCancel(job).catch(() => undefined)
+    const msg = e instanceof Error ? e.message : String(e)
+    setUi({ exportJob: { status: msg === 'cancelled' ? 'cancelled' : 'error', progress: uiState.get().exportJob?.progress ?? 0, message: msg } })
+    throw e
+  } finally {
+    running = false
+  }
+}
+
+const readerStart = new Map<string, number>()
+
+/** Readers start at the source frame showing at time t (exports of a range may begin mid-clip). */
+async function openReader(p: Project, c: Clip, handle: number, t: number, fps: number, W: number, H: number): Promise<string> {
+  const asset = p.assets.find((a) => a.id === c.assetId)!
+  const speed = c.speed ?? 1
+  const srcFps = asset.fps > 0 ? asset.fps : fps
+  // start of the source frame that contains the time; seeking exactly to the time would skip it
+  const from = Math.floor((c.freeze ? (c.srcIn ?? 0) : timelineToSource(c, t)) * srcFps + 1e-6) / srcFps
+  const id = await window.api.frameReaderOpen({
+    path: asset.path,
+    srcIn: c.freeze ? (c.srcIn ?? 0) : Math.max(0, from - 0.5 / srcFps), // -ss keeps frames from here on
+    srcDuration: Math.max(0.05, (clipEnd(c) + handle - t) * speed + 1 / srcFps),
+    speed,
+    fps,
+    maxWidth: W,
+    maxHeight: H,
+    single: !!c.freeze
+  })
+  readerStart.set(id, from)
+  return id
+}

@@ -1,0 +1,652 @@
+/* Left library panel: icon rail + one scrolling content column. */
+.left-panel {
+  grid-template-rows: minmax(0, 1fr);
+  font-size: 12px;
+}
+
+/* ---------- rail ---------- */
+.lp-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 6px 2px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+}
+.lp-tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: 600 9px/1.1 var(--font);
+  cursor: pointer;
+}
+.lp-tab span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lp-tab:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.lp-tab.active {
+  background: var(--accent-soft);
+  color: var(--accent-2);
+}
+.lp-tab.active::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+
+/* ---------- content column ---------- */
+.lp-content,
+.lp-tabbody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.lp-tabbody {
+  flex: 1;
+}
+.lp-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+.lp-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.lp-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 16px;
+}
+.lp-body > * {
+  flex: none;
+}
+.lp-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.lp-drop {
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+  background: var(--accent-soft);
+}
+.lp-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.lp-search > svg {
+  position: absolute;
+  left: 8px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.lp-search .input {
+  padding-left: 26px;
+}
+.lp-spin {
+  animation: lp-rotate 0.9s linear infinite;
+}
+@keyframes lp-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- media ---------- */
+.lp-assets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.lp-asset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: grab;
+}
+.lp-asset:hover {
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+.lp-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--panel-3) center / cover no-repeat;
+  color: var(--muted);
+}
+.lp-thumb.audio {
+  background: linear-gradient(135deg, rgba(19, 163, 122, 0.4), rgba(19, 163, 122, 0.12));
+  color: var(--clip-audio);
+}
+.lp-wave {
+  position: absolute;
+  inset: 20% 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.lp-wave i {
+  flex: 1;
+  border-radius: 2px;
+  background: #3fd6a6;
+  opacity: 0.85;
+}
+.lp-kind,
+.lp-dur {
+  position: absolute;
+  bottom: 4px;
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+.lp-kind {
+  left: 4px;
+}
+.lp-dur {
+  right: 4px;
+  font-family: var(--mono);
+}
+.lp-unused {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45);
+}
+.lp-busy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px;
+  background: rgba(8, 10, 14, 0.72);
+  color: var(--text);
+  font-size: 10px;
+  text-align: center;
+}
+.lp-name {
+  padding: 0 2px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  text-align: center;
+}
+.lp-empty svg {
+  color: var(--muted);
+}
+.lp-empty p {
+  margin: 0;
+}
+.lp-tabbody .context-menu button.danger {
+  color: var(--danger);
+}
+
+/* ---------- text + captions ---------- */
+.lp-text-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.lp-text-tile,
+.lp-cap-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 80px;
+  padding: 12px 6px 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: linear-gradient(160deg, #222839, #10131a);
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.lp-text-tile:hover,
+.lp-cap-tile:hover {
+  border-color: var(--accent);
+}
+.lp-cap-tile.active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.lp-sample {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 100%;
+  overflow: hidden;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.lp-tile-label {
+  color: var(--muted);
+  font-size: 11px;
+}
+.lp-text-tile:hover .lp-tile-label,
+.lp-cap-tile.active .lp-tile-label {
+  color: var(--text);
+}
+
+/* ---------- elements + shapes ---------- */
+.lp-comp {
+  min-height: 72px;
+  line-height: 1.25;
+}
+.lp-comp-icon {
+  font: 22px/1 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
+}
+.lp-grid3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.lp-shape svg {
+  width: 34px;
+  height: 34px;
+}
+.lp-shape .f {
+  fill: var(--accent);
+}
+.lp-shape .s {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.lp-shape:hover .f {
+  fill: var(--accent-2);
+}
+
+/* ---------- transitions ---------- */
+.lp-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.lp-seg button {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.lp-seg button:hover {
+  color: var(--text);
+}
+.lp-seg button.active {
+  background: var(--accent);
+  color: #fff;
+}
+.lp-val {
+  min-width: 32px;
+  color: var(--text-2);
+  font-size: 11px;
+  text-align: right;
+}
+.lp-tr-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.lp-tr {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.lp-tr:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.lp-tr-box {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #000;
+}
+.lp-tr-box .a,
+.lp-tr-box .b {
+  position: absolute;
+  inset: 0;
+}
+.lp-tr-box .a {
+  background: linear-gradient(135deg, #3b6fe0, #22d3ee);
+}
+.lp-tr-box .b {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #7c5cff, #f43f5e);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+/* Paused a third of the way in so each tile shows a distinct still; hover plays it. */
+.lp-tr .a,
+.lp-tr .b {
+  animation-duration: 1.5s;
+  animation-timing-function: ease-out;
+  animation-delay: -0.4s;
+  animation-iteration-count: infinite;
+  animation-play-state: paused;
+}
+.lp-tr:hover .a,
+.lp-tr:hover .b,
+.lp-tr:focus-visible .a,
+.lp-tr:focus-visible .b {
+  animation-play-state: running;
+}
+.lp-tr.t-fade .b {
+  animation-name: lp-fade;
+}
+.lp-tr.t-dip-black .a {
+  animation-name: lp-dip-a;
+}
+.lp-tr.t-dip-black .b {
+  animation-name: lp-dip-b;
+}
+.lp-tr.t-slide-left .b {
+  animation-name: lp-slide-left;
+}
+.lp-tr.t-slide-right .b {
+  animation-name: lp-slide-right;
+}
+.lp-tr.t-slide-up .b {
+  animation-name: lp-slide-up;
+}
+.lp-tr.t-slide-down .b {
+  animation-name: lp-slide-down;
+}
+.lp-tr.t-zoom-in .b {
+  animation-name: lp-zoom-in;
+}
+.lp-tr.t-zoom-out .b {
+  animation-name: lp-zoom-out;
+}
+.lp-tr.t-wipe-left .b {
+  animation-name: lp-wipe-left;
+}
+.lp-tr.t-wipe-right .b {
+  animation-name: lp-wipe-right;
+}
+.lp-tr.t-blur .b {
+  animation-name: lp-blur;
+}
+.lp-tr.t-pop .b {
+  animation-name: lp-pop;
+}
+.lp-tr.t-spin .b {
+  animation-name: lp-spin-in;
+}
+.lp-tr.t-typewriter .b {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  background: none;
+  animation-name: lp-type;
+  animation-timing-function: steps(4, end);
+}
+@keyframes lp-fade {
+  0% {
+    opacity: 0;
+  }
+  55%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes lp-dip-a {
+  0% {
+    opacity: 1;
+  }
+  30%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes lp-dip-b {
+  0%,
+  30% {
+    opacity: 0;
+  }
+  60%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes lp-slide-left {
+  0% {
+    transform: translateX(100%);
+  }
+  55%,
+  100% {
+    transform: none;
+  }
+}
+@keyframes lp-slide-right {
+  0% {
+    transform: translateX(-100%);
+  }
+  55%,
+  100% {
+    transform: none;
+  }
+}
+@keyframes lp-slide-up {
+  0% {
+    transform: translateY(100%);
+  }
+  55%,
+  100% {
+    transform: none;
+  }
+}
+@keyframes lp-slide-down {
+  0% {
+    transform: translateY(-100%);
+  }
+  55%,
+  100% {
+    transform: none;
+  }
+}
+@keyframes lp-zoom-in {
+  0% {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  55%,
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes lp-zoom-out {
+  0% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+  55%,
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes lp-wipe-left {
+  0% {
+    clip-path: inset(0 0 0 100%);
+  }
+  55%,
+  100% {
+    clip-path: inset(0);
+  }
+}
+@keyframes lp-wipe-right {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  55%,
+  100% {
+    clip-path: inset(0);
+  }
+}
+@keyframes lp-blur {
+  0% {
+    filter: blur(8px);
+    opacity: 0;
+  }
+  55%,
+  100% {
+    filter: blur(0);
+    opacity: 1;
+  }
+}
+@keyframes lp-pop {
+  0% {
+    transform: scale(0);
+  }
+  35% {
+    transform: scale(1.15);
+  }
+  55%,
+  100% {
+    transform: none;
+  }
+}
+@keyframes lp-spin-in {
+  0% {
+    transform: rotate(-180deg) scale(0.2);
+    opacity: 0;
+  }
+  55%,
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes lp-type {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  55%,
+  100% {
+    clip-path: inset(0);
+  }
+}
+
+/* ---------- effects ---------- */
+.lp-look-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.lp-look {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.lp-look:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+/* A tiny sky/sun/land scene so each look's CSS filter reads at a glance. */
+.lp-look-swatch {
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  background:
+    radial-gradient(circle at 70% 28%, #ffe9a8 0 11%, transparent 12%),
+    linear-gradient(180deg, #4d8de0 0%, #9cc9f2 48%, #e8b06a 49%, #b86b3c 74%, #3f6b3a 100%);
+}
