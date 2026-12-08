@@ -10,6 +10,8 @@ export interface AgentSession {
   cancel(): void
   dispose(): void
   respondPermission(requestId: string, optionId: string | null): void
+  /** Start the agent without a message (agy: so it reports its models). */
+  warm?(): Promise<void>
 }
 
 /** Find a CLI: explicit path, then PATH, then common install folders. */

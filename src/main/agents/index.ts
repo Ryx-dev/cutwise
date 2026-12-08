@@ -27,7 +27,7 @@ export const findClaude = (s: Settings): string | null =>
   resolveExecutable('claude', s.claudePath, [join(home, '.local', 'bin', 'claude.exe'), join(home, '.local', 'bin', 'claude'), join(appData, 'npm', 'claude.cmd'), join(home, '.claude', 'local', 'claude')])
 
 export const findAgy = (s: Settings): string | null =>
-  resolveExecutable('agy', s.agyPath, [join(home, '.local', 'bin', 'agy.exe'), join(home, '.local', 'bin', 'agy'), join(localAppData, 'Programs', 'agy', 'agy.exe'), join(appData, 'npm', 'agy.cmd')])
+  resolveExecutable('agy', s.agyPath, [join(localAppData, 'agy', 'bin', 'agy.exe'), join(home, '.local', 'bin', 'agy.exe'), join(home, '.local', 'bin', 'agy'), join(localAppData, 'Programs', 'agy', 'agy.exe'), join(appData, 'npm', 'agy.cmd')])
 
 const toAcp = (m: McpServerConfig): McpServer =>
   m.type === 'http'
@@ -97,7 +97,8 @@ export function registerAgentIpc(host: AgentHost): void {
     const wc = host.target()
     if (wc && !wc.isDestroyed()) wc.send('agent:event', e)
   }
-  ipcMain.handle('agent:send', async (_e, text: string) => {
+  // returns null after reporting the error when the agent cannot be created
+  const current = (): AgentSession | null => {
     const s = getSettings()
     const key = JSON.stringify([s.provider, s.claudeModel, s.claudeEffort, s.agyModel, s.agyEffort, s.claudePath, s.agyPath, s.extraMcpServers, s.autoApproveAgentTools])
     if (session && key !== sessionKey) {
@@ -109,10 +110,16 @@ export function registerAgentIpc(host: AgentHost): void {
     } catch (e) {
       emit({ kind: 'error', message: e instanceof Error ? e.message : String(e) })
       emit({ kind: 'status', status: 'idle' })
-      return
+      return null
     }
     sessionKey = key
-    await session.send(String(text))
+    return session
+  }
+  ipcMain.handle('agent:send', async (_e, text: string) => {
+    await current()?.send(String(text))
+  })
+  ipcMain.handle('agent:warm', async () => {
+    if (getSettings().provider === 'agy') await current()?.warm?.()
   })
   ipcMain.handle('agent:cancel', () => session?.cancel())
   ipcMain.handle('agent:reset', () => {

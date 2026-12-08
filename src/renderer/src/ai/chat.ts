@@ -25,7 +25,10 @@ const STATUS_TEXT: Record<string, string> = { starting: 'Starting agent…', rea
 function apply(e: AgentEvent): void {
   if (e.kind === 'options') {
     // remember what agy offers so the pickers are filled next time too
-    if (e.models.length || e.efforts.length) void updateSettings({ agyModels: e.models, agyEfforts: e.efforts })
+    const s = settingsState.get()
+    const has = (list: { value: string }[], v = ''): boolean => !v || !list.length || list.some((c) => c.value === v)
+    // drop a saved pick agy no longer offers
+    void updateSettings({ agyModels: e.models, agyEfforts: e.efforts, ...(has(e.models, s?.agyModel) ? {} : { agyModel: '' }), ...(has(e.efforts, s?.agyEffort) ? {} : { agyEffort: '' }) })
     return
   }
   chatState.set((s) => {

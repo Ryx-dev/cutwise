@@ -110,24 +110,27 @@ export class AgySession implements AgentSession {
       this.prefix = `${o.systemPrompt}\n\n---\n\n`
     }
     this.sessionId = res.sessionId
-    const config = (res.configOptions ?? []) as ConfigOption[]
+    let config = (res.configOptions ?? []) as ConfigOption[]
     const model = findOption(config, 'model')
+    // thinking levels differ per model, so read them after the model is set
+    if (o.model) config = (await this.setOption(model, o.model, 'model')) ?? config
     const effort = findOption(config, 'thought_level')
     o.emit({ kind: 'options', models: model ? choices(model) : [], efforts: effort ? choices(effort) : [] })
-    if (o.model) await this.setOption(model, o.model, 'model')
     if (o.effort) await this.setOption(effort, o.effort, 'thinking level')
     if (!(await listed)) o.emit({ kind: 'error', message: 'Antigravity did not load the editor tools yet; it may answer without editing. Check Settings → MCP.' })
     o.emit({ kind: 'status', status: 'ready' })
   }
 
-  private async setOption(opt: ConfigOption | undefined, value: string, label: string): Promise<void> {
+  /** Returns the agent's updated config options. */
+  private async setOption(opt: ConfigOption | undefined, value: string, label: string): Promise<ConfigOption[] | void> {
     if (!this.conn || !this.sessionId) return
     if (!opt) return this.o.emit({ kind: 'error', message: `Antigravity has no ${label} setting; using its default.` })
     const flat = choices(opt)
     const want = value.toLowerCase()
     const hit = flat.find((x) => x.value.toLowerCase() === want) ?? flat.find((x) => x.name.toLowerCase().includes(want))
     if (!hit) return this.o.emit({ kind: 'error', message: `Antigravity has no ${label} "${value}". Available: ${flat.map((x) => x.name).join(', ')}` })
-    await this.conn.agent.request('session/set_config_option', { sessionId: this.sessionId, configId: opt.id, value: hit.value }).catch((e: Error) => this.o.emit({ kind: 'error', message: `Changing the ${label} failed: ${e.message}` }))
+    const res = await this.conn.agent.request('session/set_config_option', { sessionId: this.sessionId, configId: opt.id, value: hit.value }).catch((e: Error) => this.o.emit({ kind: 'error', message: `Changing the ${label} failed: ${e.message}` }))
+    return res?.configOptions as ConfigOption[] | undefined
   }
 
   private onUpdate(n: SessionNotification): void {
@@ -192,6 +195,14 @@ export class AgySession implements AgentSession {
     } finally {
       this.busy = false
       this.o.emit({ kind: 'status', status: 'idle' })
+    }
+  }
+
+  async warm(): Promise<void> {
+    try {
+      await this.ensure()
+    } catch (e) {
+      this.o.emit({ kind: 'error', message: e instanceof Error ? e.message : String(e) })
     }
   }
 

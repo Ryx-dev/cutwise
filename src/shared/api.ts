@@ -65,6 +65,7 @@ export interface CutwiseApi {
 
   agentSend(text: string): Promise<void>
   agentCancel(): Promise<void>
+  agentWarm(): Promise<void>
   agentReset(): Promise<void>
   agentPermission(requestId: string, optionId: string | null): void
   onAgentEvent(cb: (e: AgentEvent) => void): () => void

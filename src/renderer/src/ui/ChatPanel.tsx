@@ -31,10 +31,6 @@ const EFFORTS = [
   ['max', 'Max']
 ]
 
-// shortcut: guesses until agy reports its real choices on the first session start (then saved in settings)
-const AGY_MODELS: AgentChoice[] = ['Gemini 3 Pro', 'Gemini 3 Flash', 'Claude Sonnet 4.5', 'Claude Opus 4.5', 'GPT-OSS 120B'].map((n) => ({ value: n, name: n }))
-const AGY_EFFORTS: AgentChoice[] = ['low', 'medium', 'high'].map((v) => ({ value: v, name: v[0].toUpperCase() + v.slice(1) }))
-
 function ChoiceSelect({ value, label, choices, disabled, onChange }: { value: string; label: string; choices: AgentChoice[]; disabled: boolean; onChange: (v: string) => void }): ReactNode {
   // keep a saved value visible even when it is not in the list
   const all = value && !choices.some((c) => c.value === value) ? [...choices, { value, name: value }] : choices
@@ -211,6 +207,11 @@ export default function ChatPanel(): ReactNode {
   }, [chat.items, chat.status])
 
   const provider = settings?.provider ?? 'claude'
+  // start agy so it reports its models and the chosen model's thinking levels for the pickers
+  const agyModel = provider === 'agy' ? (settings?.agyModel ?? null) : null
+  useEffect(() => {
+    if (agyModel !== null) void window.api.agentWarm()
+  }, [agyModel])
   const submit = (): void => {
     if (!text.trim() || chat.busy) return
     void sendChat(text)
@@ -233,7 +234,7 @@ export default function ChatPanel(): ReactNode {
       <div className="chat-config">
         <select className="select" value={provider} disabled={chat.busy} onChange={(e) => void updateSettings({ provider: e.target.value as AgentProvider })}>
           <option value="claude">Claude Code</option>
-          <option value="agy">Antigravity (agy)</option>
+          <option value="agy">Antigravity</option>
         </select>
         {provider === 'claude' ? (
           <>
@@ -254,8 +255,8 @@ export default function ChatPanel(): ReactNode {
           </>
         ) : (
           <>
-            <ChoiceSelect value={settings?.agyModel ?? ''} label="Default model" choices={settings?.agyModels.length ? settings.agyModels : AGY_MODELS} disabled={chat.busy} onChange={(v) => void updateSettings({ agyModel: v })} />
-            <ChoiceSelect value={settings?.agyEffort ?? ''} label="Auto thinking" choices={settings?.agyEfforts.length ? settings.agyEfforts : AGY_EFFORTS} disabled={chat.busy} onChange={(v) => void updateSettings({ agyEffort: v })} />
+            <ChoiceSelect value={settings?.agyModel ?? ''} label="Default model" choices={settings?.agyModels ?? []} disabled={chat.busy} onChange={(v) => void updateSettings({ agyModel: v })} />
+            <ChoiceSelect value={settings?.agyEffort ?? ''} label="Auto thinking" choices={settings?.agyEfforts ?? []} disabled={chat.busy} onChange={(v) => void updateSettings({ agyEffort: v })} />
           </>
         )}
       </div>

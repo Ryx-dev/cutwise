@@ -46,6 +46,7 @@ const api: CutwiseApi = {
 
   agentSend: (text) => ipcRenderer.invoke('agent:send', text),
   agentCancel: () => ipcRenderer.invoke('agent:cancel'),
+  agentWarm: () => ipcRenderer.invoke('agent:warm'),
   agentReset: () => ipcRenderer.invoke('agent:reset'),
   agentPermission: (requestId, optionId) => ipcRenderer.send('agent:permission', requestId, optionId),
   onAgentEvent: (cb) => listen('agent:event', cb)
