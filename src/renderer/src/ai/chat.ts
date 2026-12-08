@@ -23,6 +23,11 @@ export const chatState = slice<ChatState>({ items: [], busy: false, status: '', 
 const STATUS_TEXT: Record<string, string> = { starting: 'Starting agent…', ready: 'Connected', busy: 'Working…', idle: '', error: 'Error', stopped: '' }
 
 function apply(e: AgentEvent): void {
+  if (e.kind === 'options') {
+    // remember what agy offers so the pickers are filled next time too
+    if (e.models.length || e.efforts.length) void updateSettings({ agyModels: e.models, agyEfforts: e.efforts })
+    return
+  }
   chatState.set((s) => {
     const items = [...s.items]
     const last = items[items.length - 1]

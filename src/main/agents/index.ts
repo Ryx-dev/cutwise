@@ -50,6 +50,7 @@ function createSession(host: AgentHost, s: Settings, emit: (e: AgentEvent) => vo
     return new AgySession({
       exe,
       model: s.agyModel,
+      effort: s.agyEffort,
       cwd,
       version: host.version,
       mcpHttp: { type: 'http', name: 'cutwise', url: host.mcpUrl, headers: [{ name: 'Authorization', value: `Bearer ${host.token}` }] },
@@ -98,7 +99,7 @@ export function registerAgentIpc(host: AgentHost): void {
   }
   ipcMain.handle('agent:send', async (_e, text: string) => {
     const s = getSettings()
-    const key = JSON.stringify([s.provider, s.claudeModel, s.claudeEffort, s.agyModel, s.claudePath, s.agyPath, s.extraMcpServers, s.autoApproveAgentTools])
+    const key = JSON.stringify([s.provider, s.claudeModel, s.claudeEffort, s.agyModel, s.agyEffort, s.claudePath, s.agyPath, s.extraMcpServers, s.autoApproveAgentTools])
     if (session && key !== sessionKey) {
       session.dispose()
       session = null

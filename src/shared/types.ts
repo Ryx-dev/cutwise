@@ -295,6 +295,13 @@ export type AgentEvent =
   | { kind: 'turn_end'; stopReason?: string; costUsd?: number }
   | { kind: 'permission'; requestId: string; title: string; options: { id: string; name: string; kind?: string }[] }
   | { kind: 'error'; message: string }
+  /** Choices the agent offers for its config options (Antigravity: model and thinking level). */
+  | { kind: 'options'; models: AgentChoice[]; efforts: AgentChoice[] }
+
+export interface AgentChoice {
+  value: string
+  name: string
+}
 
 export interface McpServerConfig {
   name: string
@@ -312,6 +319,9 @@ export interface Settings {
   claudeModel: string // '' = CLI default, or alias like 'opus', 'sonnet'
   claudeEffort: string // '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
   agyModel: string
+  agyEffort: string // '' = agent default, else a thinking-level value or name
+  agyModels: AgentChoice[] // last choices agy reported, to fill the pickers before a session starts
+  agyEfforts: AgentChoice[]
   claudePath: string // '' = auto-detect
   agyPath: string // '' = auto-detect
   ffmpegPath: string // '' = bundled / PATH

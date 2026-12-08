@@ -1,7 +1,7 @@
 // AI side panel: chat with Claude Code or Antigravity, which edit the project through the MCP tools.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AudioLines, Brain, Captions, Check, ChevronDown, ChevronRight, Eye, LoaderCircle, Palette, Plus, Scissors, Send, Sparkles, Square, Type, X, Zap } from 'lucide-react'
-import type { AgentProvider, AppInfo } from '../../../shared/types.ts'
+import type { AgentChoice, AgentProvider, AppInfo } from '../../../shared/types.ts'
 import { answerPermission, chatState, installChatEvents, loadSettings, newChat, sendChat, settingsState, stopChat, updateSettings, type ChatItem } from '../ai/chat.ts'
 import { setUi } from '../store.ts'
 import { startResize } from './resize.ts'
@@ -30,6 +30,25 @@ const EFFORTS = [
   ['xhigh', 'Extra high'],
   ['max', 'Max']
 ]
+
+// shortcut: guesses until agy reports its real choices on the first session start (then saved in settings)
+const AGY_MODELS: AgentChoice[] = ['Gemini 3 Pro', 'Gemini 3 Flash', 'Claude Sonnet 4.5', 'Claude Opus 4.5', 'GPT-OSS 120B'].map((n) => ({ value: n, name: n }))
+const AGY_EFFORTS: AgentChoice[] = ['low', 'medium', 'high'].map((v) => ({ value: v, name: v[0].toUpperCase() + v.slice(1) }))
+
+function ChoiceSelect({ value, label, choices, disabled, onChange }: { value: string; label: string; choices: AgentChoice[]; disabled: boolean; onChange: (v: string) => void }): ReactNode {
+  // keep a saved value visible even when it is not in the list
+  const all = value && !choices.some((c) => c.value === value) ? [...choices, { value, name: value }] : choices
+  return (
+    <select className="select" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{label}</option>
+      {all.map((c) => (
+        <option key={c.value} value={c.value}>
+          {c.name}
+        </option>
+      ))}
+    </select>
+  )
+}
 
 function inline(text: string): ReactNode[] {
   const out: ReactNode[] = []
@@ -234,14 +253,10 @@ export default function ChatPanel(): ReactNode {
             </select>
           </>
         ) : (
-          <input
-            className="input"
-            placeholder="Model (default)"
-            defaultValue={settings?.agyModel ?? ''}
-            key={settings?.agyModel ?? ''}
-            disabled={chat.busy}
-            onBlur={(e) => e.target.value !== settings?.agyModel && void updateSettings({ agyModel: e.target.value.trim() })}
-          />
+          <>
+            <ChoiceSelect value={settings?.agyModel ?? ''} label="Default model" choices={settings?.agyModels.length ? settings.agyModels : AGY_MODELS} disabled={chat.busy} onChange={(v) => void updateSettings({ agyModel: v })} />
+            <ChoiceSelect value={settings?.agyEffort ?? ''} label="Auto thinking" choices={settings?.agyEfforts.length ? settings.agyEfforts : AGY_EFFORTS} disabled={chat.busy} onChange={(v) => void updateSettings({ agyEffort: v })} />
+          </>
         )}
       </div>
       <div className="chat-list" ref={listRef}>

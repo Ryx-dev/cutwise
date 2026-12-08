@@ -3,13 +3,14 @@
 import type { ChildProcess } from 'node:child_process'
 import { Readable, Writable } from 'node:stream'
 import { client, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type McpServer, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification, type ToolCallContent } from '@agentclientprotocol/sdk'
-import type { AgentEvent } from '../../shared/types.ts'
+import type { AgentChoice, AgentEvent } from '../../shared/types.ts'
 import { TOOL_NAMES } from '../../shared/tools.ts'
 import { type AgentSession, cleanEnv, killTree, shortToolName, spawnCli } from './common.ts'
 
 export interface AgyOptions {
   exe: string
   model: string
+  effort: string
   cwd: string
   version: string
   mcpHttp: McpServer
@@ -21,6 +22,18 @@ export interface AgyOptions {
   waitForTools: (ms: number) => Promise<boolean>
   emit: (e: AgentEvent) => void
 }
+
+type ConfigOption = { id: string; name: string; category?: string | null; type: string; options?: unknown }
+
+const findOption = (options: ConfigOption[], category: string): ConfigOption | undefined =>
+  options.find((x) => x.type === 'select' && x.category === category) ?? options.find((x) => x.type === 'select' && !x.category && new RegExp(category === 'model' ? 'model' : 'thought|thinking|effort|reason', 'i').test(x.id))
+
+// select options may be flat or grouped
+const choices = (opt: ConfigOption): AgentChoice[] =>
+  ((opt.options ?? []) as { value?: string; name?: string; options?: { value: string; name: string }[] }[])
+    .flatMap((x) => x.options ?? [x])
+    .filter((x): x is { value: string; name: string } => !!x.value)
+    .map((x) => ({ value: x.value, name: x.name || x.value }))
 
 const STATUS: Record<string, 'running' | 'done' | 'error'> = { pending: 'running', in_progress: 'running', completed: 'done', failed: 'error' }
 
@@ -97,19 +110,24 @@ export class AgySession implements AgentSession {
       this.prefix = `${o.systemPrompt}\n\n---\n\n`
     }
     this.sessionId = res.sessionId
-    if (o.model) await this.setModel(res.configOptions ?? [])
+    const config = (res.configOptions ?? []) as ConfigOption[]
+    const model = findOption(config, 'model')
+    const effort = findOption(config, 'thought_level')
+    o.emit({ kind: 'options', models: model ? choices(model) : [], efforts: effort ? choices(effort) : [] })
+    if (o.model) await this.setOption(model, o.model, 'model')
+    if (o.effort) await this.setOption(effort, o.effort, 'thinking level')
     if (!(await listed)) o.emit({ kind: 'error', message: 'Antigravity did not load the editor tools yet; it may answer without editing. Check Settings → MCP.' })
     o.emit({ kind: 'status', status: 'ready' })
   }
 
-  private async setModel(options: { id: string; name: string; category?: string | null; type: string; options?: unknown }[]): Promise<void> {
-    const opt = options.find((x) => x.type === 'select' && (x.category === 'model' || /model/i.test(x.id)))
-    if (!opt || !this.conn || !this.sessionId) return
-    const flat = ((opt.options ?? []) as { value?: string; name?: string; options?: { value: string; name: string }[] }[]).flatMap((x) => x.options ?? [x])
-    const want = this.o.model.toLowerCase()
-    const hit = flat.find((x) => x.value?.toLowerCase() === want) ?? flat.find((x) => x.name?.toLowerCase().includes(want))
-    if (!hit?.value) return this.o.emit({ kind: 'error', message: `Antigravity has no model "${this.o.model}". Available: ${flat.map((x) => x.value).join(', ')}` })
-    await this.conn.agent.request('session/set_config_option', { sessionId: this.sessionId, configId: opt.id, value: hit.value }).catch((e: Error) => this.o.emit({ kind: 'error', message: `Model change failed: ${e.message}` }))
+  private async setOption(opt: ConfigOption | undefined, value: string, label: string): Promise<void> {
+    if (!this.conn || !this.sessionId) return
+    if (!opt) return this.o.emit({ kind: 'error', message: `Antigravity has no ${label} setting; using its default.` })
+    const flat = choices(opt)
+    const want = value.toLowerCase()
+    const hit = flat.find((x) => x.value.toLowerCase() === want) ?? flat.find((x) => x.name.toLowerCase().includes(want))
+    if (!hit) return this.o.emit({ kind: 'error', message: `Antigravity has no ${label} "${value}". Available: ${flat.map((x) => x.name).join(', ')}` })
+    await this.conn.agent.request('session/set_config_option', { sessionId: this.sessionId, configId: opt.id, value: hit.value }).catch((e: Error) => this.o.emit({ kind: 'error', message: `Changing the ${label} failed: ${e.message}` }))
   }
 
   private onUpdate(n: SessionNotification): void {
@@ -149,7 +167,7 @@ export class AgySession implements AgentSession {
     })
   }
 
-  private denyPend  ing(): void {
+  private denyPending(): void {
     for (const f of this.permissions.values()) f(null)
     this.permissions.clear()
   }
