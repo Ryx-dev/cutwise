@@ -167,10 +167,15 @@ function NumberField({ label, value, onChange, min = -1e9, max = 1e9, step = 0.0
           inputMode="decimal"
           autoComplete="off"
           value={draft ?? plain + unit}
+          onMouseDown={(e) => {
+            // the click that enters the field selects the number instead of placing the cursor
+            if (document.activeElement === e.currentTarget) return
+            e.preventDefault()
+            e.currentTarget.focus()
+          }}
           onFocus={(e) => {
-            const el = e.currentTarget
-            setDraft(plain)
-            requestAnimationFrame(() => el.select())
+            flushSync(() => setDraft(plain)) // at once, so that a quickly typed number replaces the old one
+            e.currentTarget.select()
           }}
           onChange={(e) => {
             setDraft(e.target.value)
