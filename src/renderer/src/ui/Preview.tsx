@@ -276,12 +276,13 @@ export default function Preview(): ReactNode {
       const t = timeState.get().t
       const scale = bw / proj.width
       const ctx = cv.getContext('2d')!
-      renderFrame(ctx, proj, t, { scale, media: previewSource, projectDuration: projectDuration(proj) })
+      const editing = !timeState.get().playing && !document.fullscreenElement
+      renderFrame(ctx, proj, t, { scale, media: previewSource, projectDuration: projectDuration(proj), editing: editing ? uiState.get().selection : undefined })
       const center = drag.current?.center
       ctx.fillStyle = LINE
       if (center?.x) ctx.fillRect(Math.round(bw / 2) - 1, 0, 2, bh)
       if (center?.y) ctx.fillRect(0, Math.round(bh / 2) - 1, bw, 2)
-      if (!timeState.get().playing && !document.fullscreenElement) drawSelection(ctx, proj, t, scale)
+      if (editing) drawSelection(ctx, proj, t, scale)
     }
     const invalidate = (): void => {
       if (!raf) raf = requestAnimationFrame(draw)

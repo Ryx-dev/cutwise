@@ -32,6 +32,7 @@ export interface ComponentDef {
   category: ComponentCategory
   description: string
   defaultDuration: number
+  still?: number // seconds in that show best what it is, for those that count time (see stillAt)
   props: Record<string, PropDef>
   render(rc: ComponentRenderContext): void
 }
@@ -965,6 +966,7 @@ const defs: ComponentDef[] = [
     category: 'Data',
     description: '3-2-1 countdown with a sweeping ring, ending on optional text like "GO!"; steps split the clip evenly.',
     defaultDuration: 4,
+    still: 0,
     props: {
       from: prop.num('Count from', 3, 1, 10, 1),
       endText: prop.str('End text', 'GO!', 'Shown after 1; empty for none'),
@@ -1892,6 +1894,7 @@ const defs: ComponentDef[] = [
     category: 'Data',
     description: 'mm:ss timer counting down to zero or up over the clip, in a pill with a progress line.',
     defaultDuration: 10,
+    still: 0.6,
     props: {
       mode: prop.select('Mode', 'down', ['down', 'up']),
       startAt: prop.num('Start at', 0, 0, 86400, 1, 'Seconds; 0 = clip length when counting down'),
@@ -1989,6 +1992,9 @@ export const COMPONENTS: Record<string, ComponentDef> = Object.fromEntries(
     }
   ])
 )
+
+/** The moment that stands for a component in a still picture: past its entrance, before its exit. */
+export const stillAt = (name: string, duration = COMPONENTS[name].defaultDuration): number => COMPONENTS[name].still ?? duration * 0.6
 
 export function componentDefaults(name: string): Record<string, unknown> {
   const def = COMPONENTS[name]

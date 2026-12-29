@@ -2,7 +2,7 @@
 import type { AnimationType, Asset, CaptionWord, Clip, Filters, Project, ShapeProps } from '../../../shared/types.ts'
 import { clipEnd } from '../../../shared/ops.ts'
 import { clamp, ease, propAt } from '../../../shared/anim.ts'
-import { COMPONENTS, componentDefaults } from './components.ts'
+import { COMPONENTS, componentDefaults, stillAt } from './components.ts'
 import { chromaKey } from './chroma.ts'
 import { applyCase, applyShadow, clearShadow, drawTextBlock, roundRectPath, setupFont, wrapLines } from './text.ts'
 
@@ -12,6 +12,8 @@ export interface RenderOptions {
   scale: number // output pixels per project pixel
   media: (clip: Clip, asset: Asset) => Drawable | null
   projectDuration: number
+  /** Clips being edited: on their first frame they show without the entrance, which starts from nothing. */
+  editing?: string[]
 }
 
 interface Mods {
@@ -23,6 +25,7 @@ interface Mods {
   blur: number
   clipX?: [number, number] // visible horizontal band (0..1 of canvas) for wipes
   chars: number // typewriter reveal 0..1
+  still?: boolean // show a component past its own entrance
 }
 const none = (): Mods => ({ alpha: 1, dx: 0, dy: 0, scale: 1, rot: 0, blur: 0, chars: 1 })
 
@@ -175,17 +178,18 @@ function drawWithAnimation(ctx: CanvasRenderingContext2D, p: Project, c: Clip, t
   const local = t - c.start
   const W = p.width
   const H = p.height
+  const still = local < 1 / p.fps && o.editing?.includes(c.id) ? { ...none(), still: true } : undefined
   if (c.animIn && local < c.animIn.duration) {
     const k = clamp(local / Math.max(0.001, c.animIn.duration), 0, 1)
     const prev = c.animIn.type !== 'typewriter' ? previousAdjacent(p, c) : undefined
     if (prev) return drawTransition(ctx, p, prev, c, t, c.animIn.type, k, o)
-    return drawClip(ctx, p, c, t, o, entrance(c.animIn.type, k, W, H))
+    return drawClip(ctx, p, c, t, o, still ?? entrance(c.animIn.type, k, W, H))
   }
   if (c.animOut && local > c.duration - c.animOut.duration) {
     const k = clamp((local - (c.duration - c.animOut.duration)) / Math.max(0.001, c.animOut.duration), 0, 1)
     return drawClip(ctx, p, c, t, o, exit(c.animOut.type, k, W, H))
   }
-  drawClip(ctx, p, c, t, o, none())
+  drawClip(ctx, p, c, t, o, still ?? none())
 }
 
 function drawTransition(ctx: CanvasRenderingContext2D, p: Project, a: Clip, b: Clip, t: number, type: AnimationType, k: number, o: RenderOptions): void {
@@ -315,14 +319,15 @@ function drawClip(ctx: CanvasRenderingContext2D, p: Project, c: Clip, t: number,
       case 'component': {
         const def = c.component ? COMPONENTS[c.component] : undefined
         if (def) {
+          const at = m.still ? stillAt(def.name, c.duration) : local
           ctx.translate(-W / 2, -H / 2)
           def.render({
             ctx,
             W,
             H,
-            t: local,
+            t: at,
             duration: c.duration,
-            progress: clamp(local / Math.max(0.001, c.duration), 0, 1),
+            progress: clamp(at / Math.max(0.001, c.duration), 0, 1),
             props: { ...componentDefaults(def.name), ...(c.props ?? {}) },
             projectTime: t,
             projectDuration: o.projectDuration

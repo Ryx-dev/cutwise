@@ -4,7 +4,7 @@ import { Blend, Captions, FileQuestionMark, Film, Image, LayoutTemplate, Link, L
 import type { AnimationType, Asset, CaptionMode, Clip, Filters, ShapeKind, TextStyle } from '../../../shared/types.ts'
 import { CAPTION_PRESETS, LOOKS, TEXT_PRESETS, TRANSITION_TYPES, defaultTextStyle } from '../../../shared/defaults.ts'
 import * as ops from '../../../shared/ops.ts'
-import { COMPONENTS } from '../engine/components.ts'
+import { COMPONENTS, stillAt } from '../engine/components.ts'
 import { filterString } from '../engine/render.ts'
 import { addCaptions } from '../ai/tool-exec.ts'
 import { addAssetToTimeline, addComponentClip, addShapeClip, addTextClip, applyAnimation, applyLook, editable, findMedia, importDialog, importSources } from '../actions.ts'
@@ -278,7 +278,6 @@ function drawTemplate(ctx: CanvasRenderingContext2D, name: string, t: number): v
   const def = COMPONENTS[name]
   def.render({ ctx, W: FRAME_W, H: FRAME_H, t, duration: def.defaultDuration, progress: t / def.defaultDuration, props: {}, projectTime: t, projectDuration: def.defaultDuration })
 }
-const stillAt = (name: string): number => COMPONENTS[name].defaultDuration * 0.6
 
 const views = new Map<string, { x: number; y: number; w: number }>()
 /** The part of the frame a template draws on, widened to the shape of a tile. */
