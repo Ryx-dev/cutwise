@@ -268,15 +268,15 @@ const rank = (c: string): number => {
   return i < 0 ? 99 : i
 }
 
-// templates are drawn for a 1280×720 frame and shown on 240×150 tiles
-const FRAME_W = 1280
+// templates are drawn for a 1152×720 frame, which has the shape of the 240×150 tiles
+const FRAME_W = 1152
 const FRAME_H = 720
 const TILE_W = 240
 const TILE_H = 150
 
 function drawTemplate(ctx: CanvasRenderingContext2D, name: string, t: number): void {
   const def = COMPONENTS[name]
-  def.render({ ctx, W: FRAME_W, H: FRAME_H, t, duration: def.defaultDuration, progress: t / def.defaultDuration, props: {}, projectTime: t, projectDuration: def.defaultDuration })
+  def.render({ ctx, W: FRAME_W, H: FRAME_H, t, duration: def.defaultDuration, progress: t / def.defaultDuration, props: def.tile ?? {}, projectTime: t, projectDuration: def.defaultDuration })
 }
 
 const views = new Map<string, { x: number; y: number; w: number }>()

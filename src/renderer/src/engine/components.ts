@@ -32,7 +32,8 @@ export interface ComponentDef {
   category: ComponentCategory
   description: string
   defaultDuration: number
-  still?: number // seconds in that show best what it is, for those that count time (see stillAt)
+  still?: number // seconds in that show best what it is, where 60 % of the way does not (see stillAt)
+  tile?: Record<string, unknown> // props for its tile in the library, where the defaults are too small to see
   props: Record<string, PropDef>
   render(rc: ComponentRenderContext): void
 }
@@ -704,6 +705,7 @@ const defs: ComponentDef[] = [
     category: 'Social',
     description: 'Generic red subscribe button with a bell; an animated cursor clicks it and it turns to "subscribed".',
     defaultDuration: 3.5,
+    still: 0.8, // before the click, which turns it gray
     props: {
       label: prop.str('Label', 'SUBSCRIBE'),
       doneLabel: prop.str('Clicked label', 'SUBSCRIBED'),
@@ -934,6 +936,7 @@ const defs: ComponentDef[] = [
     category: 'Data',
     description: 'Thin bar on the top or bottom edge that fills with video progress (whole project or this clip).',
     defaultDuration: 10,
+    tile: { thickness: 60 },
     props: {
       mode: prop.select('Fills over', 'project', ['project', 'clip'], 'project: whole video; clip: this clip'),
       position: prop.select('Edge', 'bottom', ['bottom', 'top']),
@@ -966,7 +969,7 @@ const defs: ComponentDef[] = [
     category: 'Data',
     description: '3-2-1 countdown with a sweeping ring, ending on optional text like "GO!"; steps split the clip evenly.',
     defaultDuration: 4,
-    still: 0,
+    still: 0.26, // the first number, popped in
     props: {
       from: prop.num('Count from', 3, 1, 10, 1),
       endText: prop.str('End text', 'GO!', 'Shown after 1; empty for none'),
@@ -1606,6 +1609,7 @@ const defs: ComponentDef[] = [
     category: 'Overlays',
     description: 'Edge bar with a label block and continuously scrolling text.',
     defaultDuration: 10,
+    tile: { height: 200 },
     props: {
       label: prop.str('Label', 'BREAKING'),
       text: prop.text('Text', 'Your scrolling headline goes here   •   Add more items separated by bullets'),
@@ -1662,7 +1666,7 @@ const defs: ComponentDef[] = [
   },
   {
     name: 'gradient-bg',
-    label: 'Gradient background',
+    label: 'Gradient',
     category: 'Effects',
     description: 'Full-frame animated gradient background (soft moving blobs, linear or radial) for intros and titles.',
     defaultDuration: 5,
