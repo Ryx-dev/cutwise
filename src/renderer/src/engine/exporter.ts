@@ -54,6 +54,14 @@ export function audioPlan(p: Project, start: number, end: number): AudioMixInput
   return out
 }
 
+/** Compress a finished frame. A worker takes one frame at a time. */
+const compress = (worker: Worker, frame: ImageBitmap): Promise<ArrayBuffer> =>
+  new Promise((resolve, reject) => {
+    worker.onmessage = (e: MessageEvent<ArrayBuffer>) => resolve(e.data)
+    worker.onerror = (e) => reject(new Error(`frame encode failed: ${e.message}`))
+    worker.postMessage(frame, [frame])
+  })
+
 /** Render the project to an MP4. Progress goes to uiState.exportJob. Resolves with the output path. */
 export async function exportVideo(req: ExportRequest): Promise<string> {
   if (running) throw new Error('An export is already running.')
@@ -70,7 +78,9 @@ export async function exportVideo(req: ExportRequest): Promise<string> {
   setUi({ exportJob: { status: 'running', progress: 0, outPath: req.outPath } })
   const api = window.api
   const readers = new Map<string, string>()
+  const workers = Array.from({ length: 4 }, () => new Worker(new URL('./encode-worker.ts', import.meta.url), { type: 'module' }))
   let job: string | null = null
+  let next: Promise<Map<string, ImageBitmap>> | undefined
   try {
     const same = (path: string): string => path.replace(/\//g, '\\').toLowerCase()
     if (p.assets.some((a) => same(a.path) === same(req.outPath))) throw new Error('This project uses that file. Export to another one.')
@@ -88,11 +98,11 @@ export async function exportVideo(req: ExportRequest): Promise<string> {
     const total = Math.max(1, Math.round(duration * fps))
     const videos = p.clips.filter((c) => c.type === 'video')
     const handles = new Map(videos.map((c) => [c.id, handleAfter(p, c)]))
-    for (let i = 0; i < total; i++) {
-      if (cancelRequested) throw new Error('cancelled')
+    /** The video pictures of frame i. Readers only move forward, so call it in order. */
+    const pictures = async (i: number): Promise<Map<string, ImageBitmap>> => {
       const t = start + i / fps
       const frames = new Map<string, ImageBitmap>()
-      for (const c of videos) {
+      const one = async (c: Clip): Promise<void> => {
         const h = handles.get(c.id) ?? 0
         const visible = t >= c.start && t < clipEnd(c) + h
         const id = readers.get(c.id)
@@ -101,25 +111,42 @@ export async function exportVideo(req: ExportRequest): Promise<string> {
             void api.frameReaderClose(id)
             readers.delete(c.id)
           }
-          continue
+          return
         }
         const readerId = id ?? (await openReader(p, c, h, t, fps, W, H))
         readers.set(c.id, readerId)
         // reader frame k is source time from + k * speed / fps; take the frame showing at t, as the preview does
         const local = Math.floor(((timelineToSource(c, t) - (readerStart.get(readerId) ?? 0)) / (c.speed ?? 1)) * fps + 1e-6)
         const buf = await api.frameReaderNext(readerId, c.freeze ? 0 : Math.max(0, local))
-        if (buf) frames.set(c.id, await createImageBitmap(new Blob([buf as BlobPart], { type: 'image/jpeg' })))
+        if (buf) frames.set(c.id, await createImageBitmap(new Blob([buf as BlobPart])))
       }
-      renderFrame(ctx, p, t, {
+      await Promise.all(videos.map(one))
+      return frames
+    }
+    const compressing: Promise<ArrayBuffer>[] = [] // oldest first
+    let sent = Promise.resolve()
+    next = pictures(0)
+    for (let i = 0; i < total; i++) {
+      if (cancelRequested) throw new Error('cancelled')
+      const frames = await next
+      // decoded while this frame is drawn; an error shows up at the await above
+      if (i + 1 < total) (next = pictures(i + 1)).catch(() => undefined)
+      renderFrame(ctx, p, start + i / fps, {
         scale,
         projectDuration: projectDuration(p),
         media: (c: Clip, a): Drawable | null => (c.type === 'image' ? imageEl(a) : (frames.get(c.id) ?? null))
       })
+      compressing.push(compress(workers[i % workers.length], await createImageBitmap(canvas)))
       for (const b of frames.values()) b.close()
-      const blob = await new Promise<Blob>((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('frame encode failed'))), 'image/jpeg', 0.93))
-      await api.exportFrame(job, await blob.arrayBuffer())
+      if (compressing.length === workers.length) {
+        const jpeg = await compressing.shift()! // frees the worker that gets the next frame
+        await sent
+        ;(sent = api.exportFrame(job, jpeg)).catch(() => undefined) // ffmpeg takes it while the next frame is drawn; errors as above
+      }
       if (i % 5 === 0) setUi({ exportJob: { status: 'running', progress: i / total, outPath: req.outPath } })
     }
+    await sent
+    for (const jpeg of compressing) await api.exportFrame(job, await jpeg)
     for (const id of readers.values()) void api.frameReaderClose(id)
     readers.clear()
     setUi({ exportJob: { status: 'running', progress: 0.999, outPath: req.outPath, message: 'Finishing…' } })
@@ -127,12 +154,14 @@ export async function exportVideo(req: ExportRequest): Promise<string> {
     setUi({ exportJob: { status: 'done', progress: 1, outPath: out } })
     return out
   } catch (e) {
+    await next?.catch(() => undefined) // it may be opening one more reader
     for (const id of readers.values()) void api.frameReaderClose(id)
     if (job) await api.exportCancel(job).catch(() => undefined)
     const msg = errText(e)
     setUi({ exportJob: { status: msg === 'cancelled' ? 'cancelled' : 'error', progress: uiState.get().exportJob?.progress ?? 0, message: msg } })
     throw e
   } finally {
+    for (const w of workers) w.terminate()
     running = false
   }
 }

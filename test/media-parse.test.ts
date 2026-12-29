@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { blockCuts, isSilent, JpegSplitter, jpegEnd, parseRate, parseScenes, parseSilences, proxyPlan, sanitizeName, svgSize, wordsToSegments, type Probed } from '../src/main/media-parse.ts'
+import { blockCuts, isSilent, jpegColors, JpegSplitter, jpegEnd, matrixOf, parseRate, parseScenes, parseSilences, PngSplitter, proxyPlan, sanitizeName, svgSize, wordsToSegments, type Probed } from '../src/main/media-parse.ts'
 
 test('parseRate handles fractions, integers and junk', () => {
   assert.equal(parseRate('30000/1001'), 29.97)
@@ -45,6 +45,23 @@ test('JpegSplitter reassembles frames across arbitrary chunk boundaries', () => 
   assert.deepEqual(frames[1], fakeJpeg(2))
 })
 
+test('PngSplitter does the same, also when the data contains the end marker of a PNG', () => {
+  const chunk = (name: string, data: string): Buffer => {
+    const b = Buffer.alloc(12 + data.length)
+    b.writeUInt32BE(data.length)
+    b.write(name + data, 4, 'latin1')
+    return b
+  }
+  const png = (data: string): Buffer => Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', '0123456789abc'), chunk('IDAT', data), chunk('IEND', '')])
+  const stream = Buffer.concat([png('one'), png('IEND two'), png('')])
+  for (const size of [1, 7, 1000]) {
+    const split = new PngSplitter()
+    const frames: Buffer[] = []
+    for (let i = 0; i < stream.length; i += size) frames.push(...split.push(stream.subarray(i, i + size)))
+    assert.deepEqual(frames, [png('one'), png('IEND two'), png('')])
+  }
+})
+
 const video = (o: Partial<Probed>): Probed => ({ kind: 'video', duration: 10, width: 1920, height: 1080, fps: 30, hasAudio: true, videoCodec: 'h264', audioCodec: 'aac', pixFmt: 'yuv420p', ...o })
 
 test('proxyPlan keeps playable files and converts the rest', () => {
@@ -61,6 +78,25 @@ test('proxyPlan keeps playable files and converts the rest', () => {
   const image: Probed = { kind: 'image', duration: 0, width: 10, height: 10, fps: 0, hasAudio: false }
   assert.equal(proxyPlan('.png', image), null)
   assert.equal(proxyPlan('.tiff', image)?.ext, '.png')
+})
+
+test('video colors: untagged files are read as the preview does, HDR is converted', () => {
+  assert.equal(matrixOf(undefined, 'h264', 1080), 'bt709')
+  assert.equal(matrixOf('unknown', 'h264', 719), 'bt601')
+  assert.equal(matrixOf(undefined, 'vp9', 360), 'bt709')
+  assert.equal(matrixOf(undefined, 'vp9', 1080, true), 'bt601')
+  assert.equal(matrixOf(undefined, 'av1', 1080), 'bt601')
+  assert.equal(matrixOf('bt470bg', 'h264', 1080), 'bt601')
+  assert.equal(matrixOf('gbr', 'h264', 1080), undefined)
+  assert.match(jpegColors('scale=2:2', video({ matrix: 'bt709' })), /^scale=2:2,format=yuv420p,colorspace=ispace=bt709:irange=tv:.*space=smpte170m:range=pc/)
+  assert.match(jpegColors('scale=2:2', video({ pixFmt: 'gbrp' })), /^scale=2:2:in_color_matrix=auto:out_color_matrix=bt601:out_range=pc,/)
+  assert.match(jpegColors('scale=2:2', video({ matrix: 'bt709', pixFmt: 'yuva420p' })), /^scale=2:2:in_color_matrix=bt709:/)
+  assert.match(jpegColors('scale=2:2', video({ hdr: 'smpte2084' })), /^scale=2:2,zscale=tin=smpte2084:.*tonemap.*,colorspace=ispace=bt709/)
+  // Chromium can play HDR VP9, but only the converted copy looks like the export
+  const hdr = proxyPlan('.webm', video({ videoCodec: 'vp9', audioCodec: 'opus', hdr: 'arib-std-b67' }))
+  assert.equal(hdr?.ext, '.sdr.mp4')
+  assert.match(hdr!.args.join(' '), /tonemap.* -colorspace bt709/)
+  assert.match(proxyPlan('.mp4', video({ videoCodec: 'hevc', matrix: 'bt601' }))!.args.join(' '), /colorspace=ispace=smpte170m.*space=bt709.* -colorspace bt709/)
 })
 
 test('svgSize reads attributes, viewBox, and falls back', () => {

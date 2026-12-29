@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import type { ImportedSource } from '../shared/api.ts'
 import type { Range } from '../shared/types.ts'
 import { ffmpegPath, ffprobePath, run, spawnError, spawnTool } from './ffmpeg.ts'
-import { kindByExt, parseRate, parseScenes, parseSilences, proxyPlan, sanitizeName, svgSize, tail, uniquePath, type Probed, type ProxyPlan } from './media-parse.ts'
+import { jpegColors, kindByExt, matrixOf, parseRate, parseScenes, parseSilences, proxyPlan, sanitizeName, svgSize, tail, uniquePath, type Probed, type ProxyPlan } from './media-parse.ts'
 import { dataDir } from './settings.ts'
 import { transcribe } from './transcribe.ts'
 
@@ -38,9 +38,11 @@ interface FfStream {
   avg_frame_rate?: string
   r_frame_rate?: string
   pix_fmt?: string
+  color_space?: string
+  color_transfer?: string
   duration?: string
   disposition?: { attached_pic?: number }
-  tags?: { rotate?: string }
+  tags?: { rotate?: string; alpha_mode?: string; ALPHA_MODE?: string }
   side_data_list?: { rotation?: number }[]
 }
 
@@ -73,6 +75,7 @@ export async function probe(path: string): Promise<Probed> {
   if (noDuration) duration = await scanDuration(path)
   if (!duration) throw new Error('Could not read the media duration')
   if (kind === 'audio') return { kind, duration, width: 0, height: 0, fps: 0, hasAudio: true, audioCodec: a!.codec_name, noDuration }
+  const alpha = (v!.tags?.alpha_mode ?? v!.tags?.ALPHA_MODE) === '1'
   const rotation = Number(v!.tags?.rotate ?? v!.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? 0)
   const turned = Math.abs(rotation) % 180 === 90
   const fps = [parseRate(v!.avg_frame_rate), parseRate(v!.r_frame_rate)].find((f) => f > 0 && f <= 240) ?? 30
@@ -86,9 +89,15 @@ export async function probe(path: string): Promise<Probed> {
     videoCodec: v!.codec_name,
     audioCodec: a?.codec_name,
     pixFmt: v!.pix_fmt,
-    noDuration
+    noDuration,
+    matrix: matrixOf(v!.color_space, v!.codec_name, v!.height, alpha),
+    hdr: /^(smpte2084|arib-std-b67)$/.exec(v!.color_transfer ?? '')?.[0],
+    alpha
   }
 }
+
+/** probe(), done once per file. */
+export const facts = (path: string): Promise<Probed> => memoize(`facts|${fileKey(path)}`, () => probe(path))
 
 /** Duration by remuxing to null when the container does not store one (copy only, no decoding). */
 async function scanDuration(path: string): Promise<number> {
@@ -177,7 +186,7 @@ async function importOne(source: string): Promise<ImportedSource> {
   try {
     const path = /^https?:\/\//i.test(source) ? await download(source) : /^file:/i.test(source) ? fileURLToPath(source) : source
     if (!existsSync(path) || !statSync(path).isFile()) throw new Error('File not found')
-    const p = await probe(path)
+    const p = await facts(path)
     const plan = proxyPlan(extname(path).toLowerCase(), p)
     return { source, path, proxyPath: plan ? await proxy(path, plan) : null, probe: p }
   } catch (e) {
@@ -205,7 +214,7 @@ async function thumbnails(path: string, duration: number, count: number, height:
   const fast = duration > 60 ? ['-skip_frame', 'nokey'] : []
   const r = await run(
     ffmpegPath(),
-    ['-hide_banner', '-nostdin', '-v', 'error', ...fast, '-i', path, '-an', '-sn', '-dn', '-vf', `fps=${rate.toFixed(6)},scale=-2:${height},tile=${count}x1`, '-frames:v', '1', '-q:v', '5', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'],
+    ['-hide_banner', '-nostdin', '-v', 'error', ...fast, '-i', path, '-an', '-sn', '-dn', '-vf', `fps=${rate.toFixed(6)},${jpegColors(`scale=-2:${height}`, await facts(path))},tile=${count}x1`, '-frames:v', '1', '-q:v', '5', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'],
     { maxBytes: 64e6 }
   )
   return r.code === 0 && r.stdout.length ? `data:image/jpeg;base64,${r.stdout.toString('base64')}` : null

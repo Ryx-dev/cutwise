@@ -6,7 +6,47 @@ import type { ProbeResult, Range, TranscriptSegment, TranscriptWord } from '../s
 export interface Probed extends ProbeResult {
   pixFmt?: string
   noDuration?: boolean // container has no duration (e.g. MediaRecorder WebM): Chromium cannot seek it
+  matrix?: Matrix // missing when it is neither of the two
+  hdr?: string // transfer curve of HDR video (iPhones record HLG), missing for normal video
+  alpha?: boolean // WebM with transparency
 }
+
+type Matrix = 'bt601' | 'bt709'
+type Levels = 'tv' | 'pc'
+
+/**
+ * The YUV matrix of a video, from its color tag. For files without one this is what the preview (Chromium)
+ * takes them for, by codec and stored height; ffmpeg would always say BT.601.
+ */
+export function matrixOf(space = 'unknown', codec = '', height = 0, alpha = false): Matrix | undefined {
+  if (space === 'bt709') return 'bt709'
+  if (space === 'smpte170m' || space === 'bt470bg') return 'bt601'
+  if (space !== 'unknown') return undefined
+  if (codec === 'vp9') return alpha ? 'bt601' : 'bt709'
+  return codec !== 'av1' && height >= 720 ? 'bt709' : 'bt601'
+}
+
+/** Changes matrix and range. The scale filter could do it as well, but it goes through RGB and needs ten times the CPU. */
+export function recolor(from: Matrix, fromRange: Levels, to: Matrix, toRange: Levels): string {
+  const space = (m: Matrix): string => (m === 'bt601' ? 'smpte170m' : 'bt709')
+  return `colorspace=ispace=${space(from)}:irange=${fromRange}:iprimaries=bt709:itrc=bt709:space=${space(to)}:range=${toRange}:primaries=bt709:trc=bt709:fast=1`
+}
+
+/** HDR to normal video. White (203 nits) and everything below stay as they are, brighter parts are pressed together. */
+const toneMap = (transfer: string): string =>
+  `zscale=tin=${transfer}:min=2020_ncl:pin=2020:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:param=0.7,zscale=t=bt709:m=bt709:r=tv,format=yuv420p`
+
+/** Completes a scale filter: 8-bit 4:2:0 in the given matrix and range, with the colors the preview shows. */
+export function colored(scale: string, p: Pick<Probed, 'matrix' | 'hdr' | 'pixFmt'>, to: Matrix, range: Levels): string {
+  const format = `format=${range === 'pc' ? 'yuvj420p' : 'yuv420p'}`
+  if (p.hdr) return `${scale},${toneMap(p.hdr)},${recolor('bt709', 'tv', to, range)},${format}`
+  if (p.matrix && /^yuvj?4/.test(p.pixFmt ?? '')) return `${scale},format=yuv420p,${recolor(p.matrix, 'tv', to, range)},${format}`
+  return `${scale}:in_color_matrix=${p.matrix ?? 'auto'}:out_color_matrix=${to}:out_range=${range},${format}` // RGB, alpha, rare matrices
+}
+/** JPEG wants full-range BT.601. */
+export const jpegColors = (scale: string, p: Probed): string => colored(scale, p, 'bt601', 'pc')
+/** PNG would store the color tag as a gamma value, and the browser would then correct the colors once more. */
+export const pngColors = (scale: string, p: Probed): string => `${scale}:in_color_matrix=${p.matrix ?? 'auto'},format=rgba,setparams=color_primaries=unknown:color_trc=unknown`
 
 /** "30000/1001" → 29.97; 0 when missing or invalid. */
 export function parseRate(r?: string): number {
@@ -89,20 +129,32 @@ export function jpegEnd(b: Uint8Array, start: number): number {
   return -1
 }
 
+/** End offset (exclusive) of the PNG starting at `start`, or -1 when more bytes are needed. */
+export function pngEnd(b: Buffer, start: number): number {
+  for (let i = start + 8; i + 8 <= b.length; ) {
+    const next = i + 12 + b.readUInt32BE(i) // length, name, data, checksum
+    if (b.toString('latin1', i + 4, i + 8) === 'IEND') return next <= b.length ? next : -1
+    i = next
+  }
+  return -1
+}
+
 /** Splits a stream of back-to-back JPEGs (ffmpeg image2pipe/mjpeg) into frames. */
 export class JpegSplitter {
   private buf: Buffer = Buffer.alloc(0)
+  protected head = SOI
+  protected end: (b: Buffer, start: number) => number = jpegEnd
 
   push(chunk: Buffer): Buffer[] {
     this.buf = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk
     const frames: Buffer[] = []
     for (;;) {
-      const soi = this.buf.indexOf(SOI)
+      const soi = this.buf.indexOf(this.head)
       if (soi < 0) {
-        this.buf = Buffer.alloc(0)
+        this.buf = this.buf.subarray(1 - this.head.length) // may be the first bytes of the next one
         break
       }
-      const end = jpegEnd(this.buf, soi)
+      const end = this.end(this.buf, soi)
       if (end < 0) {
         this.buf = this.buf.subarray(soi)
         break
@@ -114,6 +166,12 @@ export class JpegSplitter {
   }
 }
 const SOI = Buffer.from([0xff, 0xd8, 0xff])
+
+/** The same for PNGs, which keep transparency. */
+export class PngSplitter extends JpegSplitter {
+  protected head = Buffer.from('\x89PNG\r\n\x1a\n', 'latin1')
+  protected end = pngEnd
+}
 
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg'])
 const AUDIO_EXT = new Set(['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.opus', '.wma'])
@@ -130,7 +188,7 @@ const SAFE_PIX = new Set(['yuv420p', 'yuvj420p'])
 const COPYABLE_AUDIO = new Set(['aac', 'mp3'])
 
 export interface ProxyPlan {
-  ext: '.mp4' | '.m4a' | '.png'
+  ext: '.mp4' | '.sdr.mp4' | '.m4a' | '.png'
   args: string[]
 }
 
@@ -144,13 +202,19 @@ export function proxyPlan(ext: string, p: Probed): ProxyPlan | null {
   const videoOk = PLAYABLE_VIDEO.has(p.videoCodec ?? '') && (p.videoCodec !== 'h264' || SAFE_PIX.has(p.pixFmt ?? 'yuv420p'))
   const containerOk = PLAYABLE_VIDEO_EXT.has(ext)
   const audioOk = !p.hasAudio || PLAYABLE_AUDIO_IN_VIDEO.has(p.audioCodec ?? '')
-  if (videoOk && containerOk && audioOk && !p.noDuration) return null
-  const copyVideo = p.videoCodec === 'h264' && SAFE_PIX.has(p.pixFmt ?? '')
+  if (videoOk && containerOk && audioOk && !p.noDuration && !p.hdr) return null
+  const copyVideo = p.videoCodec === 'h264' && SAFE_PIX.has(p.pixFmt ?? '') && !p.hdr
+  const scale = "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2"
   const video = copyVideo
     ? ['-c:v', 'copy']
-    : ['-vf', "scale=w='min(iw,1920)':h='min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p']
+    : [
+        '-vf', colored(scale, p, 'bt709', 'tv'),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+        '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'
+      ]
   const audio = !p.hasAudio ? [] : COPYABLE_AUDIO.has(p.audioCodec ?? '') ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k']
-  return { ext: '.mp4', args: ['-map', '0:v:0', '-map', '0:a:0?', ...video, ...audio, '-movflags', '+faststart'] }
+  // another name for HDR: copies made before they were converted have the wrong colors
+  return { ext: p.hdr ? '.sdr.mp4' : '.mp4', args: ['-map', '0:v:0', '-map', '0:a:0?', ...video, ...audio, '-movflags', '+faststart'] }
 }
 
 /** Pixel size of an SVG from width/height attributes or viewBox (default 1024×1024). */
