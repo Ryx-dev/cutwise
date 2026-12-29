@@ -1,6 +1,6 @@
 // UI-level actions shared by panels, the timeline, keyboard shortcuts and AI tools.
 import type { AnimationType, Asset, Clip, ShapeKind, ShapeProps } from '../../shared/types.ts'
-import { ACCENT, LOOKS, TEXT_PRESETS, defaultShape, defaultTextStyle, newProject, uid } from '../../shared/defaults.ts'
+import { ACCENT, LOOKS, SHAPE_NAMES, TEXT_PRESETS, defaultShape, defaultTextStyle, newProject, uid } from '../../shared/defaults.ts'
 import * as ops from '../../shared/ops.ts'
 import { mediaUrl, type ImportedSource } from '../../shared/api.ts'
 import { COMPONENTS, componentDefaults } from './engine/components.ts'
@@ -189,7 +189,7 @@ export const shapeFor = (kind: ShapeKind): ShapeProps => defaultShape({ kind, ..
 export function addShapeClip(kind: ShapeKind): string {
   let id = ''
   commit((p) => {
-    const c = ops.addGenericClip(p, 'shape', { name: kind, shape: shapeFor(kind) }, { start: playhead(), duration: 4 })
+    const c = ops.addGenericClip(p, 'shape', { name: SHAPE_NAMES[kind], shape: shapeFor(kind) }, { start: playhead(), duration: 4 })
     id = c.id
   })
   setUi({ selection: [id] })

@@ -1,4 +1,4 @@
-import type { CaptionMode, Filters, Project, ShapeProps, TextStyle, Track, Transform } from './types.ts'
+import type { CaptionMode, Filters, Project, ShapeKind, ShapeProps, TextStyle, Track, Transform } from './types.ts'
 
 export const FILTER_DEFAULTS: Filters = {
   brightness: 1,
@@ -40,6 +40,8 @@ export function defaultTextStyle(over: Partial<TextStyle> = {}): TextStyle {
     ...over
   }
 }
+
+export const SHAPE_NAMES: Record<ShapeKind, string> = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow', triangle: 'Triangle', star: 'Star' }
 
 export function defaultShape(over: Partial<ShapeProps> = {}): ShapeProps {
   return { kind: 'rect', width: 400, height: 240, fill: ACCENT, stroke: null, strokeWidth: 0, radius: 24, ...over }

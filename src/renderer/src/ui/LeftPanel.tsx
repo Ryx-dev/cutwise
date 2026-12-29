@@ -2,7 +2,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { Blend, Captions, FileQuestionMark, Film, Image, LayoutTemplate, Link, LoaderCircle, Music, Plus, Search, Shapes, SquarePlay, Type, type LucideIcon } from 'lucide-react'
 import type { AnimationType, Asset, CaptionMode, Clip, Filters, ShapeKind, TextStyle } from '../../../shared/types.ts'
-import { CAPTION_PRESETS, LOOKS, TEXT_PRESETS, TRANSITION_TYPES, defaultTextStyle } from '../../../shared/defaults.ts'
+import { CAPTION_PRESETS, LOOKS, SHAPE_NAMES, TEXT_PRESETS, TRANSITION_TYPES, defaultTextStyle } from '../../../shared/defaults.ts'
 import * as ops from '../../../shared/ops.ts'
 import { COMPONENTS, stillAt } from '../engine/components.ts'
 import { filterString } from '../engine/render.ts'
@@ -409,26 +409,26 @@ function ElementsTab(): ReactNode {
 
 // ---------- shapes ----------
 
-const SHAPES: { kind: ShapeKind; label: string; svg: ReactNode }[] = [
-  { kind: 'rect', label: 'Rectangle', svg: <rect x="6" y="12" width="36" height="24" rx="5" className="f" /> },
-  { kind: 'ellipse', label: 'Ellipse', svg: <circle cx="24" cy="24" r="15" className="f" /> },
-  { kind: 'line', label: 'Line', svg: <line x1="6" y1="24" x2="42" y2="24" className="s" /> },
-  { kind: 'arrow', label: 'Arrow', svg: <path d="M6 24h30M29 15l9 9-9 9" className="s" /> },
-  { kind: 'triangle', label: 'Triangle', svg: <path d="M24 9 41 38H7z" className="f" /> },
-  { kind: 'star', label: 'Star', svg: <polygon points="24,8 28.4,18.9 40.2,19.7 31.1,27.3 34,38.7 24,32.5 14,38.7 16.9,27.3 7.8,19.7 19.6,18.9" className="f" /> }
+const SHAPES: { kind: ShapeKind; svg: ReactNode }[] = [
+  { kind: 'rect', svg: <rect x="6" y="12" width="36" height="24" rx="5" className="f" /> },
+  { kind: 'ellipse', svg: <circle cx="24" cy="24" r="15" className="f" /> },
+  { kind: 'line', svg: <line x1="6" y1="24" x2="42" y2="24" className="s" /> },
+  { kind: 'arrow', svg: <path d="M6 24h30M29 15l9 9-9 9" className="s" /> },
+  { kind: 'triangle', svg: <path d="M24 9 41 38H7z" className="f" /> },
+  { kind: 'star', svg: <polygon points="24,8 28.4,18.9 40.2,19.7 31.1,27.3 34,38.7 24,32.5 14,38.7 16.9,27.3 7.8,19.7 19.6,18.9" className="f" /> }
 ]
 
 function ShapesTab(): ReactNode {
   return (
     <div className="lp-grid three">
       {SHAPES.map((s) => (
-        <button key={s.kind} type="button" className="tile" onClick={() => attempt(() => addShapeClip(s.kind))} title={`Add ${s.label.toLowerCase()} at the playhead`}>
+        <button key={s.kind} type="button" className="tile" onClick={() => attempt(() => addShapeClip(s.kind))} title={`Add ${SHAPE_NAMES[s.kind].toLowerCase()} at the playhead`}>
           <span className="face square">
             <svg className="lp-shape" viewBox="0 0 48 48" aria-hidden>
               {s.svg}
             </svg>
           </span>
-          <span className="name">{s.label}</span>
+          <span className="name">{SHAPE_NAMES[s.kind]}</span>
         </button>
       ))}
     </div>

@@ -5,7 +5,7 @@ import { TOOLS } from '../../../shared/tools.ts'
 import { validateArgs } from '../../../shared/validate.ts'
 import * as ops from '../../../shared/ops.ts'
 import { clamp } from '../../../shared/anim.ts'
-import { CAPTION_PRESETS, LOOKS, RESOLUTION_PRESETS, TEXT_PRESETS, TRANSITION_TYPES, defaultTextStyle } from '../../../shared/defaults.ts'
+import { CAPTION_PRESETS, LOOKS, RESOLUTION_PRESETS, SHAPE_NAMES, TEXT_PRESETS, TRANSITION_TYPES, defaultTextStyle } from '../../../shared/defaults.ts'
 import { COMPONENTS, componentCatalog, componentDefaults } from '../engine/components.ts'
 import { beginGesture, commit, endGesture, errText, flash, projectState, redo, seek, setBusy, setUi, timeState, toast, transcripts, uiState, undo } from '../store.ts'
 import { importSources, shapeFor } from '../actions.ts'
@@ -601,7 +601,7 @@ const HANDLERS: Record<string, (a: A) => Out | Promise<Out>> = {
     commit((p) => {
       const shape = shapeFor(a.kind)
       for (const k of ['width', 'height', 'fill', 'stroke', 'strokeWidth', 'radius'] as const) if (a[k] !== undefined) Object.assign(shape, { [k]: a[k] })
-      const c = ops.addGenericClip(p, 'shape', { name: a.kind, shape, animIn: a.animIn ?? null, animOut: a.animOut ?? null }, { start: a.start ?? playhead(), duration: a.duration ?? 4, trackId: a.trackId })
+      const c = ops.addGenericClip(p, 'shape', { name: SHAPE_NAMES[shape.kind], shape, animIn: a.animIn ?? null, animOut: a.animOut ?? null }, { start: a.start ?? playhead(), duration: a.duration ?? 4, trackId: a.trackId })
       setPos(c, a)
       out = `Added ${describe(c)}.`
     })

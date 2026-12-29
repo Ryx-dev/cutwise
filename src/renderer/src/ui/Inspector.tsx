@@ -3,7 +3,7 @@ import { Fragment, memo, useId, useState, type PointerEvent as ReactPointerEvent
 import { flushSync } from 'react-dom'
 import { AlignCenter, AlignLeft, AlignRight, CaseUpper, ChevronLeft, ChevronRight, Diamond, DiamondMinus, Italic, Lock, RotateCcw, Trash2, TrianglesCenterlineDashedHorizontal, TrianglesCenterlineDashedVertical, Unlink } from 'lucide-react'
 import type { AnimProp, AnimationType, CaptionMode, CaptionSegment, Clip, ClipType, Filters, FitMode, Project, ShapeKind, ShapeProps, TextStyle } from '../../../shared/types.ts'
-import { ACCENT, BLEND_MODES, CAPTION_PRESETS, FILTER_DEFAULTS, FONT_FAMILIES, LOOKS, RESOLUTION_PRESETS, TRANSITION_TYPES, defaultShape, defaultTextStyle } from '../../../shared/defaults.ts'
+import { ACCENT, BLEND_MODES, CAPTION_PRESETS, FILTER_DEFAULTS, FONT_FAMILIES, LOOKS, RESOLUTION_PRESETS, SHAPE_NAMES, TRANSITION_TYPES, defaultShape, defaultTextStyle } from '../../../shared/defaults.ts'
 import * as ops from '../../../shared/ops.ts'
 import { clamp, propAt } from '../../../shared/anim.ts'
 import { attempt, commit, projectState, seek, setUi, slice, timeState, uiState } from '../store.ts'
@@ -865,21 +865,20 @@ function TextSection({ clip }: { clip: Clip }): ReactNode {
 
 // ---------- shapes, templates ----------
 
-const SHAPES: { value: ShapeKind; label: string }[] = [
-  { value: 'rect', label: 'Rectangle' },
-  { value: 'ellipse', label: 'Ellipse' },
-  { value: 'line', label: 'Line' },
-  { value: 'arrow', label: 'Arrow' },
-  { value: 'triangle', label: 'Triangle' },
-  { value: 'star', label: 'Star' }
-]
+const SHAPES = Object.entries(SHAPE_NAMES).map(([value, label]) => ({ value, label }))
 
 function ShapeSection({ clip }: { clip: Clip }): ReactNode {
   const s = clip.shape ?? defaultShape()
   const setShape = (field: string, patch: Partial<ShapeProps>): void => edit(clip.id, `sh:${field}`, (c) => void (c.shape = { ...(c.shape ?? defaultShape()), ...patch }))
+  const setKind = (kind: ShapeKind): void =>
+    edit(clip.id, 'sh:kind', (c) => {
+      const shape = c.shape ?? defaultShape()
+      if (c.name === SHAPE_NAMES[shape.kind]) c.name = SHAPE_NAMES[kind]
+      c.shape = { ...shape, kind }
+    })
   return (
     <Group>
-      <Select label="Shape" value={s.kind} options={SHAPES} onChange={(v) => setShape('kind', { kind: v as ShapeKind })} />
+      <Select label="Shape" value={s.kind} options={SHAPES} onChange={(v) => setKind(v as ShapeKind)} />
       <NumberField label="Width" value={s.width} min={1} max={8000} step={1} unit=" px" onChange={(v) => setShape('w', { width: v })} />
       <NumberField label="Height" value={s.height} min={1} max={8000} step={1} unit=" px" onChange={(v) => setShape('h', { height: v })} />
       {s.kind === 'rect' && <NumberField label="Corners" value={s.radius} min={0} max={500} step={1} slider onChange={(v) => setShape('r', { radius: v })} />}
