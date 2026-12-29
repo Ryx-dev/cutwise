@@ -63,6 +63,7 @@ export interface MediaInfo {
   filmstrip?: string // data URL sprite of frames side by side
   filmCount?: number
   waveform?: number[] // peaks 0..1 at WAVE_RATE per second
+  missing?: boolean // the file was moved, renamed or deleted
 }
 export const WAVE_RATE = 50
 

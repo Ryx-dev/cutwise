@@ -18,6 +18,8 @@ const notify = (): void => listeners.forEach((f) => f())
 
 export const srcFor = (a: Asset): string => mediaUrl(a.proxyPath || a.path)
 
+export const fileExists = (path: string): Promise<boolean> => fetch(mediaUrl(path), { headers: { Range: 'bytes=0-0' } }).then((r) => r.ok, () => false)
+
 export function mediaEl(c: Clip, a: Asset): El {
   const src = srcFor(a)
   const hit = els.get(c.id)
@@ -92,6 +94,13 @@ export function gcMedia(p: Project): void {
   for (const id of [...els.keys()]) if (!clipIds.has(id)) dispose(id)
   const assetIds = new Set(p.assets.map((a) => a.id))
   for (const id of [...images.keys()]) if (!assetIds.has(id)) images.delete(id)
+}
+
+/** Load media again that failed before, such as a file that is back where it was. */
+export function retryFailed(): void {
+  for (const [id, { el }] of els) if (el.error) dispose(id)
+  for (const [id, img] of images) if (!imageReady(img) && img.complete) images.delete(id)
+  notify()
 }
 
 export function pauseAll(): void {

@@ -26,12 +26,13 @@
 }
 .lp-rail [role='tab'] {
   display: flex;
-  flex: none;
+  /* closer together in a low window, so that all of them fit */
+  flex: 0 1 52px;
+  min-height: 42px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 52px;
   padding: 0;
   border: 0;
   background: none;
@@ -148,6 +149,13 @@
 .lp-asset .face.audio {
   background: var(--clip-audio);
   color: #d9e6f4;
+}
+.lp-asset.missing .face {
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.lp-asset.missing .lp-tag:not(.time) {
+  background: var(--danger-fill);
 }
 .lp-poster {
   position: absolute;

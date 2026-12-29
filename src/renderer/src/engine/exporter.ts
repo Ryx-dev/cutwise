@@ -3,7 +3,7 @@
 import type { AudioMixInput, Clip, Project } from '../../../shared/types.ts'
 import { clipEnd, projectDuration, timelineToSource } from '../../../shared/ops.ts'
 import { errText, projectState, setUi, uiState } from '../store.ts'
-import { imageEl } from './media-pool.ts'
+import { fileExists, imageEl } from './media-pool.ts'
 import { handleAfter, renderFrame, type Drawable } from './render.ts'
 
 export interface ExportRequest {
@@ -74,6 +74,9 @@ export async function exportVideo(req: ExportRequest): Promise<string> {
   try {
     const same = (path: string): string => path.replace(/\//g, '\\').toLowerCase()
     if (p.assets.some((a) => same(a.path) === same(req.outPath))) throw new Error('This project uses that file. Export to another one.')
+    const gone: string[] = []
+    for (const a of p.assets) if (p.clips.some((c) => c.assetId === a.id) && !(await fileExists(a.path))) gone.push(a.name)
+    if (gone.length) throw new Error(`Not found: ${gone.join(', ')}. Find ${gone.length > 1 ? 'the files' : 'the file'} in Media, or delete the clips that use ${gone.length > 1 ? 'them' : 'it'}.`)
     job = await api.exportStart({ outPath: req.outPath, width: W, height: H, fps, duration, crf: req.crf ?? 18, replace: req.replace }, audioPlan(p, start, end))
     const canvas = document.createElement('canvas')
     canvas.width = W

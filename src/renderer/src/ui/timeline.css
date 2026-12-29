@@ -240,6 +240,10 @@
 .tl-clip.t-captions {
   --c: var(--clip-captions);
 }
+/* the file of this clip is gone */
+.tl-clip.missing {
+  background: repeating-linear-gradient(-45deg, #4b2529 0 6px, #3a1f22 6px 12px);
+}
 .tl-clip.dim {
   opacity: 0.4;
 }

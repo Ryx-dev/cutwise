@@ -308,6 +308,12 @@
 .dialog.settings {
   width: min(640px, calc(100vw - 32px));
 }
+/* long enough to scroll: lines show where it goes on */
+.settings .dialog-body {
+  margin-top: 2px;
+  padding-bottom: 14px;
+  border-block: 1px solid var(--border);
+}
 .settings-form {
   display: flex;
   flex-direction: column;

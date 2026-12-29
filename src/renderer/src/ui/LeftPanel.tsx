@@ -1,13 +1,13 @@
 // Library: media, text, templates, shapes, captions, transitions and effects to put on the timeline.
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { Blend, Captions, Film, Image, LayoutTemplate, Link, LoaderCircle, Music, Plus, Search, Shapes, SquarePlay, Type, type LucideIcon } from 'lucide-react'
+import { Blend, Captions, FileQuestionMark, Film, Image, LayoutTemplate, Link, LoaderCircle, Music, Plus, Search, Shapes, SquarePlay, Type, type LucideIcon } from 'lucide-react'
 import type { AnimationType, Asset, CaptionMode, Clip, Filters, ShapeKind, TextStyle } from '../../../shared/types.ts'
 import { CAPTION_PRESETS, LOOKS, TEXT_PRESETS, TRANSITION_TYPES, defaultTextStyle } from '../../../shared/defaults.ts'
 import * as ops from '../../../shared/ops.ts'
 import { COMPONENTS } from '../engine/components.ts'
 import { filterString } from '../engine/render.ts'
 import { addCaptions } from '../ai/tool-exec.ts'
-import { addAssetToTimeline, addComponentClip, addShapeClip, addTextClip, applyAnimation, applyLook, editable, importDialog, importSources } from '../actions.ts'
+import { addAssetToTimeline, addComponentClip, addShapeClip, addTextClip, applyAnimation, applyLook, editable, findMedia, importDialog, importSources } from '../actions.ts'
 import { attempt, commit, mediaCache, projectState, selectedClips, setUi, timeState, toast, uiState, type MediaInfo, type UiState } from '../store.ts'
 import { IconButton, Slider, Tabs, Transition, openMenu } from './common.tsx'
 import { lookOf, pretty } from './Inspector.tsx'
@@ -125,20 +125,26 @@ const AssetTile = memo(function AssetTile({ asset: a }: { asset: Asset }): React
   const used = projectState.use((p) => p.clips.some((c) => c.assetId === a.id))
   const busy = uiState.use((u) => u.busy[a.id])
   const wave = useMemo(() => (a.kind === 'audio' ? wavePath(info?.waveform) : null), [a.kind, info?.waveform])
-  const KindIcon = KIND_ICON[a.kind]
+  const missing = !!info?.missing
+  const KindIcon = missing ? FileQuestionMark : KIND_ICON[a.kind]
   const add = (): void => attempt(() => addAssetToTimeline(a.id))
+  const find = (): void => attempt(() => findMedia(a))
   const onMenu = (e: MouseEvent): void =>
     openMenu(e, [
-      { label: 'Add to the end', run: add },
-      { label: 'Add at playhead', run: () => addAssetToTimeline(a.id, { start: timeState.get().t }) },
-      { label: 'Show in folder', run: () => window.api.showItemInFolder(a.path) },
+      ...(missing
+        ? [{ label: 'Find file…', run: find }]
+        : [
+            { label: 'Add to the end', run: add },
+            { label: 'Add at playhead', run: () => addAssetToTimeline(a.id, { start: timeState.get().t }) },
+            { label: 'Show in folder', run: () => window.api.showItemInFolder(a.path) }
+          ]),
       'sep',
       { label: 'Remove from project', danger: true, disabled: used, title: used ? 'Delete its clips from the timeline first' : undefined, run: () => commit((p) => void (p.assets = p.assets.filter((x) => x.id !== a.id))) }
     ])
   return (
     <div
-      className="lp-asset"
-      draggable
+      className={missing ? 'lp-asset missing' : 'lp-asset'}
+      draggable={!missing}
       onDragStart={(e) => {
         e.dataTransfer.setData('application/x-cutwise-asset', a.id)
         e.dataTransfer.effectAllowed = 'copy'
@@ -148,11 +154,12 @@ const AssetTile = memo(function AssetTile({ asset: a }: { asset: Asset }): React
       <button
         type="button"
         className="tile"
-        title={a.path}
-        aria-label={`Add ${a.name} to the timeline`}
-        onDoubleClick={add}
+        title={missing ? `Not found: ${a.path}` : a.path}
+        aria-label={missing ? `Find ${a.name}, its file is missing` : `Add ${a.name} to the timeline`}
+        disabled={missing && !!busy}
+        onDoubleClick={missing ? undefined : add}
         // a press on Enter has no click count; a single mouse click only focuses the tile
-        onClick={(e) => e.detail === 0 && add()}
+        onClick={(e) => (missing ? find() : e.detail === 0 && add())}
       >
         <span className={`face ${a.kind}`}>
           {a.kind !== 'audio' && info?.thumb ? (
@@ -164,7 +171,7 @@ const AssetTile = memo(function AssetTile({ asset: a }: { asset: Asset }): React
           ) : (
             <KindIcon size={20} />
           )}
-          {used && <span className="lp-tag">Added</span>}
+          {missing ? <span className="lp-tag">Not found</span> : used && <span className="lp-tag">Added</span>}
           {a.kind !== 'image' && <span className="lp-tag time num">{fmtDur(a.duration)}</span>}
           {busy && (
             <span className="lp-busy">
@@ -175,9 +182,11 @@ const AssetTile = memo(function AssetTile({ asset: a }: { asset: Asset }): React
         </span>
         <span className="name">{a.name}</span>
       </button>
-      <button type="button" className="lp-add" title="Add to the end of the timeline" aria-hidden tabIndex={-1} onClick={add}>
-        <Plus size={16} />
-      </button>
+      {!missing && (
+        <button type="button" className="lp-add" title="Add to the end of the timeline" aria-hidden tabIndex={-1} onClick={add}>
+          <Plus size={16} />
+        </button>
+      )}
     </div>
   )
 })

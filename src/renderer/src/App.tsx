@@ -5,11 +5,12 @@ import { addMarker, projectDuration } from '../../shared/ops.ts'
 import { installToolBridge } from './ai/tool-exec.ts'
 import {
   copySelection,
+  checkMedia,
   deleteSelection,
   duplicateSelection,
-  ensureMediaInfo,
   importDialog,
   importDropped,
+  loadMedia,
   newProjectAction,
   nudgeSelection,
   openProjectAction,
@@ -20,7 +21,7 @@ import {
   stepFrames,
   trimToPlayhead
 } from './actions.ts'
-import { ask, attempt, commit, loadProject, projectFile, projectState, redo, seek, setUi, timeState, uiState, undo } from './store.ts'
+import { ask, attempt, commit, loadProject, mediaCache, projectFile, projectState, redo, seek, setUi, timeState, uiState, undo } from './store.ts'
 import { togglePlay } from './engine/player.ts'
 import Toolbar from './ui/Toolbar.tsx'
 import LeftPanel from './ui/LeftPanel.tsx'
@@ -132,8 +133,11 @@ async function offerAutosave(): Promise<void> {
   if (!restore) return window.api.writeAutosave(NOTHING())
   loadProject(file, null)
   setUi({ dirty: true })
-  for (const a of file.project.assets) void ensureMediaInfo(a)
+  await loadMedia()
 }
+
+/** A missing file may have been put back while another window was used. */
+const onFocus = (): void => void (Object.values(mediaCache.get()).some((m) => m.missing) && checkMedia())
 
 const SIDE = [
   { id: 'details', label: 'Details' },
@@ -151,10 +155,12 @@ export default function App(): ReactNode {
     window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('keydown', onKey)
     window.addEventListener('change', releaseFocus)
+    window.addEventListener('focus', onFocus)
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('change', releaseFocus)
+      window.removeEventListener('focus', onFocus)
     }
   }, [])
 

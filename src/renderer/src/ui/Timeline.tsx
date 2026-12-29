@@ -1,7 +1,7 @@
 // Timeline: the editing toolbar, ruler, tracks and clips.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent as RDragEvent, MouseEvent as RMouseEvent, PointerEvent as RPointerEvent, ReactNode, RefObject } from 'react'
-import { CopyPlus, Delete, Eye, EyeOff, Flag, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Snowflake, SquareSplitHorizontal, Trash2, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut } from 'lucide-react'
+import { CopyPlus, Delete, Eye, EyeOff, FileQuestionMark, Flag, Lock, LockOpen, Magnet, Maximize2, Plus, Redo2, Snowflake, SquareSplitHorizontal, Trash2, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Clip, Marker, Project, Track } from '../../../shared/types.ts'
 import { clamp } from '../../../shared/anim.ts'
 import * as ops from '../../../shared/ops.ts'
@@ -233,7 +233,7 @@ const ClipItem = memo(function ClipItem({ clip, zoom, top, height, dim, locked, 
   const keys = useMemo(() => [...new Set(Object.values(clip.keyframes ?? {}).flatMap((k) => k.map((x) => x.t)))], [clip.keyframes])
   const animW = (d: number): number => Math.min(width / 2, d * zoom)
   const time = `${fmt(clip.start)} – ${fmt(ops.clipEnd(clip))}`
-  const cls = ['tl-clip', `t-${clip.type}`, selected && 'sel', flashing && 'flash', dim && 'dim', locked && 'locked'].filter(Boolean).join(' ')
+  const cls = ['tl-clip', `t-${clip.type}`, media?.missing && 'missing', selected && 'sel', flashing && 'flash', dim && 'dim', locked && 'locked'].filter(Boolean).join(' ')
   return (
     <div
       id={`clip-${clip.id}`}
@@ -242,7 +242,7 @@ const ClipItem = memo(function ClipItem({ clip, zoom, top, height, dim, locked, 
       aria-label={`${clip.type}: ${clipLabel(clip)}, ${time}`}
       className={cls}
       style={{ left: clip.start * zoom, width, top, height }}
-      title={`${clip.name}\n${time} (${clip.duration.toFixed(2)} s)`}
+      title={`${clip.name}\n${time} (${clip.duration.toFixed(2)} s)${media?.missing ? '\nThe file was not found' : ''}`}
       onPointerDown={(e) => onDown(e, clip, 'move')}
       onDoubleClick={() => clip.type === 'text' && editText(clip.id)}
       onContextMenu={(e) => onMenu(e, clip)}
@@ -255,6 +255,7 @@ const ClipItem = memo(function ClipItem({ clip, zoom, top, height, dim, locked, 
       {clip.animIn && <div className="tl-anim in" style={{ width: animW(clip.animIn.duration) }} />}
       {clip.animOut && <div className="tl-anim out" style={{ width: animW(clip.animOut.duration) }} />}
       <div className="tl-label">
+        {media?.missing && <FileQuestionMark size={12} />}
         {clip.muted && ops.hasTime(clip) && <VolumeX size={12} />}
         {clip.freeze && <Snowflake size={12} />}
         {Math.abs(speed - 1) > 1e-3 && <b>{Number(speed.toFixed(2))}×</b>}

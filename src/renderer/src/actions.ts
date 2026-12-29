@@ -2,8 +2,9 @@
 import type { AnimationType, Asset, Clip, ShapeKind, ShapeProps } from '../../shared/types.ts'
 import { ACCENT, LOOKS, TEXT_PRESETS, defaultShape, defaultTextStyle, newProject, uid } from '../../shared/defaults.ts'
 import * as ops from '../../shared/ops.ts'
-import { mediaUrl } from '../../shared/api.ts'
+import { mediaUrl, type ImportedSource } from '../../shared/api.ts'
 import { COMPONENTS, componentDefaults } from './engine/components.ts'
+import { fileExists, retryFailed } from './engine/media-pool.ts'
 import { WAVE_RATE, ask, commit, loadProject, mediaCache, projectFile, projectState, seek, selectedClips, setBusy, setUi, timeState, toast, uiState } from './store.ts'
 
 const basename = (p: string): string => p.split(/[\\/]/).pop() ?? p
@@ -17,6 +18,19 @@ export function selectClip(id: string | null, additive = false): void {
 }
 
 // ---------- media ----------
+
+const toAsset = (path: string, r: ImportedSource, probe: NonNullable<ImportedSource['probe']>): Asset => ({
+  id: uid('a'),
+  name: basename(path),
+  path,
+  proxyPath: r.proxyPath ?? null,
+  kind: probe.kind,
+  duration: probe.duration,
+  width: probe.width,
+  height: probe.height,
+  fps: probe.fps,
+  hasAudio: probe.hasAudio
+})
 
 /** Import files/URLs, register assets, and start thumbnail/waveform generation. Returns new asset ids. */
 export async function importSources(sources: string[]): Promise<{ ids: string[]; errors: string[] }> {
@@ -34,18 +48,7 @@ export async function importSources(sources: string[]): Promise<{ ids: string[];
       assets.push(existing)
       continue
     }
-    assets.push({
-      id: uid('a'),
-      name: basename(r.path),
-      path: r.path,
-      proxyPath: r.proxyPath ?? null,
-      kind: r.probe.kind,
-      duration: r.probe.duration,
-      width: r.probe.width,
-      height: r.probe.height,
-      fps: r.probe.fps,
-      hasAudio: r.probe.hasAudio
-    })
+    assets.push(toAsset(r.path, r, r.probe))
   }
   const fresh = assets.filter((a) => !projectState.get().assets.some((x) => x.id === a.id))
   if (fresh.length) commit((p) => p.assets.push(...fresh))
@@ -91,6 +94,63 @@ export async function ensureMediaInfo(a: Asset): Promise<void> {
   } finally {
     pending.delete(a.id)
   }
+}
+
+/** Load previews for all media of the project, and mark the files that are gone. */
+export async function checkMedia(): Promise<Asset[]> {
+  const { assets } = projectState.get()
+  const there = await Promise.all(assets.map((a) => fileExists(a.path)))
+  const gone = assets.filter((_, i) => !there[i])
+  mediaCache.set((m) => {
+    const next = { ...m }
+    assets.forEach((a, i) => {
+      if (!there[i]) next[a.id] = { missing: true }
+      else if (m[a.id]?.missing) delete next[a.id]
+    })
+    return next
+  })
+  retryFailed()
+  for (const a of assets) void ensureMediaInfo(a)
+  return gone
+}
+
+/** For a project that was just opened. */
+export async function loadMedia(): Promise<void> {
+  const gone = await checkMedia()
+  if (!gone.length) return
+  setUi({ leftTab: 'media' })
+  toast(gone.length > 1 ? `${gone.length} media files were not found. Click one in Media to find it.` : `${gone[0].name} was not found. Click it in Media to find it.`, 'error')
+}
+
+/**
+ * Ask where the file of an asset is now, and take other missing files from the same folder along.
+ * Clips keep their cuts and effects.
+ */
+export async function findMedia(asset: Asset): Promise<void> {
+  const [path] = await window.api.openMediaDialog()
+  if (!path) return
+  const dir = path.slice(0, -basename(path).length)
+  const old = [asset]
+  for (const a of projectState.get().assets) if (a.id !== asset.id && mediaCache.get()[a.id]?.missing && (await fileExists(dir + basename(a.path)))) old.push(a)
+  setBusy('import', 'Importing…')
+  const files = await window.api.importSources(old.map((a, i) => (i ? dir + basename(a.path) : path))).finally(() => setBusy('import', null))
+  commit((p) => {
+    files.forEach((r, i) => {
+      const was = old[i]
+      const clips = p.clips.filter((c) => c.assetId === was.id)
+      const end = Math.max(0, ...clips.filter(ops.hasTime).map((c) => ops.timelineToSource(c, ops.clipEnd(c))))
+      if (!r.path || !r.probe || r.probe.kind !== was.kind || end > r.probe.duration + 0.1) {
+        if (i) return // only came along; it stays marked as missing
+        throw new Error(`${basename(path)} ${r.error ? `could not be read: ${r.error}` : `does not fit the clips of ${was.name}. They need ${was.kind === 'image' ? 'an image' : `${was.kind} of at least ${Math.ceil(end)} s`}.`}`)
+      }
+      const have = p.assets.find((a) => a.path === r.path)
+      if (have?.id === was.id) return // it is back where it was
+      const now = have ?? toAsset(r.path, r, r.probe)
+      for (const c of clips) c.assetId = now.id
+      p.assets.splice(p.assets.findIndex((a) => a.id === was.id), 1, ...(have ? [] : [now]))
+    })
+  })
+  await checkMedia()
 }
 
 export function addAssetToTimeline(assetId: string, opts: { start?: number; trackId?: string } = {}): string | null {
@@ -326,7 +386,7 @@ export async function openProjectAction(): Promise<void> {
   if (!res) return
   loadProject(res.data, res.path)
   mediaCache.set({})
-  for (const a of res.data.project.assets) void ensureMediaInfo(a)
+  await loadMedia()
 }
 
 export async function saveProjectAction(saveAs = false): Promise<void> {

@@ -3,13 +3,18 @@ import assert from 'node:assert/strict'
 import { newProject } from '../src/shared/defaults.ts'
 import { addGenericClip, addMediaClip, clipEnd } from '../src/shared/ops.ts'
 import type { Asset, Project } from '../src/shared/types.ts'
-import { loadProject, projectState, seek, setUi, uiState } from '../src/renderer/src/store.ts'
+import { loadProject, mediaCache, projectState, seek, setUi, uiState, undo } from '../src/renderer/src/store.ts'
 
 const written: unknown[] = []
 let onWrite = (): void => {}
+let files: Record<string, { kind: Asset['kind']; duration: number }> = {} // what is on the disk
+let picked: string[] = []
 Object.assign(globalThis, {
+  fetch: async (url: string) => ({ ok: decodeURIComponent(url.replace('media://file/', '')) in files }),
   window: {
     api: {
+      openMediaDialog: async () => picked,
+      importSources: async (sources: string[]) => sources.map((source) => (files[source] ? { source, path: source, probe: { width: 1, height: 1, fps: 30, hasAudio: false, ...files[source] } } : { source, error: 'File not found' })),
       thumbnails: async () => null,
       waveform: async () => [],
       writeProject: async (_path: string, file: unknown) => {
@@ -19,7 +24,7 @@ Object.assign(globalThis, {
     }
   }
 })
-const { copySelection, deleteSelection, duplicateSelection, nudgeSelection, pasteAtPlayhead, saveProjectAction, trimToPlayhead } = await import('../src/renderer/src/actions.ts')
+const { checkMedia, copySelection, deleteSelection, duplicateSelection, findMedia, nudgeSelection, pasteAtPlayhead, saveProjectAction, trimToPlayhead } = await import('../src/renderer/src/actions.ts')
 
 const video: Asset = { id: 'a_1', name: 'v', path: 'C:/v.mp4', kind: 'video', duration: 10, width: 1920, height: 1080, fps: 30, hasAudio: true }
 const open = (project: Project): void => loadProject({ app: 'cutwise', project, transcripts: {} }, 'C:/p.cutwise')
@@ -100,4 +105,43 @@ test('duplicating a group keeps it together after the last clip', () => {
   duplicateSelection()
   // the copy of the video starts where the group ended, the text copy keeps its 1 s offset
   assert.deepEqual(uiState.get().selection.map((id) => clip(id).start).sort(), [4, 5])
+})
+
+test('finding a moved file takes the others in its folder along and keeps the clips', async () => {
+  const asset = (id: string, kind: Asset['kind'], duration: number): Asset => ({ ...video, id, name: id, path: `C:/old/${id}`, kind, duration })
+  const p = newProject()
+  p.assets.push(asset('a.mp4', 'video', 10), asset('b.mp4', 'video', 10), asset('c.png', 'image', 0))
+  addMediaClip(p, p.assets[0], { srcIn: 4, duration: 5 })
+  addMediaClip(p, p.assets[1], { duration: 5 })
+  open(p)
+  const paths = (): string[] => projectState.get().assets.map((a) => a.path)
+  files = {}
+  assert.equal((await checkMedia()).length, 3)
+
+  files = {
+    'D:/new/a.mp4': { kind: 'video', duration: 10 },
+    'D:/new/b.mp4': { kind: 'video', duration: 3 },
+    'D:/new/c.png': { kind: 'image', duration: 0 },
+    'D:/new/short.mp4': { kind: 'video', duration: 8 }
+  }
+  const before = projectState.get()
+  picked = ['D:/new/short.mp4']
+  await assert.rejects(findMedia(before.assets[0]), /They need video of at least 9 s/)
+  picked = ['D:/new/c.png']
+  await assert.rejects(findMedia(before.assets[0]), /does not fit the clips of a\.mp4/)
+  picked = [] // the dialog was cancelled
+  await findMedia(before.assets[0])
+  assert.equal(projectState.get(), before)
+
+  picked = ['D:/new/a.mp4']
+  await findMedia(before.assets[0])
+  // b.mp4 is too short there, so it still waits for its file
+  assert.deepEqual(paths(), ['D:/new/a.mp4', 'C:/old/b.mp4', 'D:/new/c.png'])
+  const p2 = projectState.get()
+  assert.deepEqual({ ...p2.clips[0], assetId: 'a.mp4' }, before.clips[0])
+  assert.equal(p2.clips[0].assetId, p2.assets[0].id)
+  assert.equal(p2.clips[1], before.clips[1])
+  assert.deepEqual(p2.assets.map((a) => !!mediaCache.get()[a.id]?.missing), [false, true, false])
+  undo()
+  assert.deepEqual(paths(), ['C:/old/a.mp4', 'C:/old/b.mp4', 'C:/old/c.png'])
 })
