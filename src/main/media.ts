@@ -122,7 +122,9 @@ async function download(url: string): Promise<string> {
   const id = sha1(url).slice(0, 10)
   const hit = readdirSync(dir).find((f) => f.startsWith(`${id}-`) && !f.endsWith('.partial'))
   if (hit) return join(dir, hit)
-  const res = await fetch(url)
+  const res = await fetch(url).catch(() => {
+    throw new Error('Could not reach that address. Check the link and your connection.')
+  })
   if (!res.ok || !res.body) throw new Error(`Download failed: HTTP ${res.status}`)
   const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
   if (type === 'text/html') throw new Error('The URL is a web page, not a media file. Use a direct link to the file.')

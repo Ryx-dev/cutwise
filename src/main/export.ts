@@ -49,6 +49,7 @@ const jobs = new Map<string, Job>()
 function startExport(s: ExportSettings, audio: AudioMixInput[]): string {
   if (typeof s?.outPath !== 'string' || !/\.mp4$/i.test(s.outPath)) throw new Error('The export file name must end with .mp4')
   if (!existsSync(dirname(s.outPath))) throw new Error(`Folder does not exist: ${dirname(s.outPath)}`)
+  if (!s.replace && existsSync(s.outPath)) throw new Error(`${basename(s.outPath)} already exists. Use another name, or choose the file with Browse to replace it.`)
   const dim = (v: number): boolean => Number.isInteger(v) && v >= 2 && v <= 8192 && v % 2 === 0
   if (!dim(s.width) || !dim(s.height)) throw new Error(`Export size must be even numbers up to 8192 (got ${s.width}x${s.height})`)
   if (!(s.fps > 0 && s.fps <= 240) || !(s.duration > 0)) throw new Error('Invalid export frame rate or duration')

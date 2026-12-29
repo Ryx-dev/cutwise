@@ -1,5 +1,5 @@
 // Electron main process: window, media:// protocol, dialogs and files, the MCP server and the chat agents.
-import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { readFile, rename, stat, writeFile } from 'node:fs/promises'
@@ -154,9 +154,9 @@ function createWindow(): void {
     minHeight: 680,
     show: false,
     title: 'Cutwise',
-    backgroundColor: '#0b0d11',
+    backgroundColor: '#0d0d0e',
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#0b0d11', symbolColor: '#c9ccd6', height: 44 },
+    titleBarOverlay: { color: '#0d0d0e', symbolColor: '#b5b5bb', height: 40 },
     webPreferences: { preload: join(here, '../preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
   })
   win.once('ready-to-show', () => win?.show())
@@ -198,6 +198,13 @@ else {
   })
 
   app.whenReady().then(async () => {
+    // Electron's own menu is not shown, but its shortcuts would reload (Ctrl+R) or close (Ctrl+W) the editor
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        { role: 'editMenu' },
+        { label: 'View', submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' }] }
+      ])
+    )
     protocol.handle('media', serveMedia)
     registerAppIpc()
     registerMediaIpc()

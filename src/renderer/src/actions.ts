@@ -1,10 +1,10 @@
 // UI-level actions shared by panels, the timeline, keyboard shortcuts and AI tools.
 import type { AnimationType, Asset, Clip, ShapeKind, ShapeProps } from '../../shared/types.ts'
-import { LOOKS, TEXT_PRESETS, defaultShape, defaultTextStyle, newProject, uid } from '../../shared/defaults.ts'
+import { ACCENT, LOOKS, TEXT_PRESETS, defaultShape, defaultTextStyle, newProject, uid } from '../../shared/defaults.ts'
 import * as ops from '../../shared/ops.ts'
 import { mediaUrl } from '../../shared/api.ts'
 import { COMPONENTS, componentDefaults } from './engine/components.ts'
-import { WAVE_RATE, commit, loadProject, mediaCache, projectFile, projectState, selectedClips, setUi, timeState, toast, uiState } from './store.ts'
+import { WAVE_RATE, ask, commit, loadProject, mediaCache, projectFile, projectState, seek, selectedClips, setBusy, setUi, timeState, toast, uiState } from './store.ts'
 
 const basename = (p: string): string => p.split(/[\\/]/).pop() ?? p
 const playhead = (): number => timeState.get().t
@@ -20,7 +20,8 @@ export function selectClip(id: string | null, additive = false): void {
 
 /** Import files/URLs, register assets, and start thumbnail/waveform generation. Returns new asset ids. */
 export async function importSources(sources: string[]): Promise<{ ids: string[]; errors: string[] }> {
-  const results = await window.api.importSources(sources)
+  setBusy('import', 'Importing…')
+  const results = await window.api.importSources(sources).finally(() => setBusy('import', null))
   const assets: Asset[] = []
   const errors: string[] = []
   for (const r of results) {
@@ -56,6 +57,14 @@ export async function importSources(sources: string[]): Promise<{ ids: string[];
 export async function importDialog(): Promise<void> {
   const paths = await window.api.openMediaDialog()
   if (paths.length) await importSources(paths)
+}
+
+/** Import the files dropped on the window. */
+export async function importDropped(files: FileList): Promise<string[]> {
+  const paths = [...files].map((f) => window.api.getPathForFile(f)).filter(Boolean)
+  if (!paths.length) return []
+  setUi({ leftTab: 'media' })
+  return (await importSources(paths)).ids
 }
 
 const pending = new Set<string>()
@@ -115,7 +124,7 @@ const SHAPE_DIMS: Partial<Record<ShapeKind, { width: number; height: number }>> 
   star: { width: 320, height: 320 },
   triangle: { width: 320, height: 280 }
 }
-export const shapeFor = (kind: ShapeKind): ShapeProps => defaultShape({ kind, ...SHAPE_DIMS[kind], fill: kind === 'line' || kind === 'arrow' ? '#ffffff' : '#7c5cff' })
+export const shapeFor = (kind: ShapeKind): ShapeProps => defaultShape({ kind, ...SHAPE_DIMS[kind], fill: kind === 'line' || kind === 'arrow' ? '#ffffff' : ACCENT })
 
 export function addShapeClip(kind: ShapeKind): string {
   let id = ''
@@ -141,8 +150,39 @@ export function addComponentClip(name: string, props: Record<string, unknown> = 
 
 // ---------- clip edits ----------
 
-export function applyAnimation(ids: string[], type: AnimationType | null, which: 'in' | 'out' = 'in', duration = 0.5): void {
-  if (!ids.length) return toast('Select a clip first')
+/** Move the playhead by whole frames, staying inside the project. */
+export function stepFrames(n: number): void {
+  const p = projectState.get()
+  seek(Math.min(ops.projectDuration(p), (Math.round(playhead() * p.fps) + n) / p.fps))
+}
+
+/** Select the clip that starts before or after the selected one (or the playhead) and go to it. */
+export function stepClip(dir: 1 | -1): void {
+  const p = projectState.get()
+  const lane = new Map(p.tracks.map((t, i) => [t.id, i]))
+  const all = [...p.clips].sort((a, b) => a.start - b.start || lane.get(a.trackId)! - lane.get(b.trackId)!)
+  const at = all.findIndex((c) => c.id === uiState.get().selection[0])
+  const t = playhead()
+  const next = at >= 0 ? all[at + dir] : dir > 0 ? (all.find((c) => c.start >= t) ?? all.at(-1)) : (all.findLast((c) => c.start <= t) ?? all[0])
+  if (!next) return
+  setUi({ selection: [next.id] })
+  seek(next.start)
+}
+
+/** The clips among `ids` that are not on a locked track; says so when none is left. */
+export function editable(ids: string[]): string[] {
+  const p = projectState.get()
+  const locked = new Set(p.tracks.filter((t) => t.locked).map((t) => t.id))
+  const free = p.clips.filter((c) => ids.includes(c.id) && !locked.has(c.trackId)).map((c) => c.id)
+  if (ids.length && !free.length) toast(ids.length > 1 ? 'Those clips are on locked tracks' : 'That clip is on a locked track')
+  return free
+}
+const withPicture = (ids: string[]): string[] => projectState.get().clips.filter((c) => ids.includes(c.id) && c.type !== 'audio').map((c) => c.id)
+
+export function applyAnimation(sel: string[], type: AnimationType | null, which: 'in' | 'out' = 'in', duration = 0.5): void {
+  if (!withPicture(sel).length) return toast('Select a clip with a picture or text first')
+  const ids = editable(withPicture(sel))
+  if (!ids.length) return
   commit((p) => {
     for (const id of ids) {
       const c = ops.getClip(p, id)
@@ -153,25 +193,30 @@ export function applyAnimation(ids: string[], type: AnimationType | null, which:
   })
 }
 
-export function applyLook(ids: string[], look: string): void {
-  if (!ids.length) return toast('Select a clip first')
+export function applyLook(sel: string[], look: string): void {
+  if (!withPicture(sel).length) return toast('Select a clip with a picture or text first')
+  const ids = editable(withPicture(sel))
+  if (!ids.length) return
   commit((p) => {
-    for (const id of ids) {
-      const c = ops.getClip(p, id)
-      if (c.type === 'audio') continue
-      c.filters = { ...(LOOKS[look] ?? {}) }
-    }
+    for (const id of ids) ops.getClip(p, id).filters = { ...(LOOKS[look] ?? {}) }
   })
 }
 
-/** Split selected clips under the playhead, or every clip under it when nothing is selected. */
-export function splitAtPlayhead(): void {
+/** Unlocked clips under the playhead with room on both sides: the selected ones, else all of them. */
+function cuttable(): Clip[] {
   const t = playhead()
   const p = projectState.get()
   const sel = uiState.get().selection
   const locked = new Set(p.tracks.filter((tr) => tr.locked).map((tr) => tr.id))
   const under = p.clips.filter((c) => !locked.has(c.trackId) && c.start + ops.MIN_CLIP < t && ops.clipEnd(c) - ops.MIN_CLIP > t)
-  const targets = sel.length ? under.filter((c) => sel.includes(c.id)) : under
+  const picked = under.filter((c) => sel.includes(c.id))
+  return picked.length ? picked : under
+}
+
+/** Split selected clips under the playhead, or every clip under it when none of them is selected. */
+export function splitAtPlayhead(): void {
+  const t = playhead()
+  const targets = cuttable()
   if (!targets.length) return toast('Nothing to split under the playhead')
   const rights: string[] = []
   commit((d) => {
@@ -180,64 +225,103 @@ export function splitAtPlayhead(): void {
   setUi({ selection: rights })
 }
 
+/** Move the start or end of the clips under the playhead to it. */
+export function trimToPlayhead(edge: 'start' | 'end'): void {
+  const t = playhead()
+  const targets = cuttable()
+  if (!targets.length) return toast('Nothing to trim under the playhead')
+  commit((p) => {
+    for (const c of targets) ops.trimClip(p, c.id, edge === 'start' ? t : undefined, edge === 'end' ? t : undefined)
+  })
+}
+
 export function deleteSelection(ripple = false): void {
-  const ids = uiState.get().selection
+  const ids = editable(uiState.get().selection)
   if (!ids.length) return
   commit((p) => ops.deleteClips(p, ids, ripple))
   setUi({ selection: [] })
 }
 
 export function duplicateSelection(): void {
-  const ids = uiState.get().selection
+  const ids = editable(uiState.get().selection)
   if (!ids.length) return
   const copies: string[] = []
   commit((p) => {
-    for (const id of ids) copies.push(ops.duplicateClip(p, id).id)
+    const clips = ids.map((id) => ops.getClip(p, id))
+    // several clips are copied as a group, after the last one
+    const span = Math.max(...clips.map(ops.clipEnd)) - Math.min(...clips.map((c) => c.start))
+    for (const c of clips) copies.push(ops.duplicateClip(p, c.id, c.start + span).id)
   })
   setUi({ selection: copies })
 }
 
-let clipboard: Clip[] = []
+// clips keep the media they use, so they can be pasted into another project
+let clipboard: { clips: Clip[]; assets: Asset[] } = { clips: [], assets: [] }
 export function copySelection(): void {
-  clipboard = structuredClone(selectedClips())
-  if (clipboard.length) toast(`Copied ${clipboard.length} clip${clipboard.length > 1 ? 's' : ''}`)
+  const clips = structuredClone(selectedClips())
+  if (!clips.length) return
+  clipboard = { clips, assets: projectState.get().assets.filter((a) => clips.some((c) => c.assetId === a.id)) }
+  toast(`Copied ${clips.length} clip${clips.length > 1 ? 's' : ''}`)
 }
 export function pasteAtPlayhead(): void {
-  if (!clipboard.length) return
-  const t0 = Math.min(...clipboard.map((c) => c.start))
+  const { clips, assets } = clipboard
+  if (!clips.length) return toast('Copy a clip first')
+  const t0 = Math.min(...clips.map((c) => c.start))
   const ids: string[] = []
+  const added: Asset[] = []
   commit((p) => {
-    for (const src of clipboard) {
-      const c: Clip = { ...structuredClone(src), id: uid('c'), start: playhead() + (src.start - t0) }
-      if (!p.tracks.some((t) => t.id === c.trackId) || !ops.isFree(p, c.trackId, c.start, ops.clipEnd(c))) c.trackId = ops.pickTrack(p, c.type, c.start, c.duration).id
+    const assetId = new Map<string, string>()
+    for (const a of assets) {
+      const have = p.assets.find((x) => x.id === a.id || x.path === a.path)
+      if (!have) added.push(a)
+      assetId.set(a.id, (have ?? a).id)
+    }
+    p.assets.push(...structuredClone(added))
+    for (const src of clips) {
+      const c: Clip = { ...structuredClone(src), id: uid('c'), start: ops.round(playhead() + (src.start - t0)) }
+      if (c.assetId) c.assetId = assetId.get(c.assetId)
+      const track = p.tracks.find((t) => t.id === c.trackId)
+      if (!track || track.locked || !ops.isFree(p, c.trackId, c.start, ops.clipEnd(c))) c.trackId = ops.pickTrack(p, c.type, c.start, c.duration).id
       p.clips.push(c)
       ids.push(c.id)
     }
   })
+  for (const a of added) void ensureMediaInfo(a)
   setUi({ selection: ids })
 }
 
-export function nudgeSelection(dt: number): void {
-  const ids = uiState.get().selection
+export function nudgeSelection(by: number): void {
+  const ids = editable(uiState.get().selection)
   if (!ids.length) return
   commit((p) => {
-    for (const id of ids) {
-      const c = ops.getClip(p, id)
-      c.start = Math.max(0, ops.round(c.start + dt))
-    }
+    const clips = ids.map((id) => ops.getClip(p, id))
+    // stop at the neighbours instead of sliding over them
+    let dt = Math.max(by, -Math.min(...clips.map((c) => c.start)))
+    for (const c of clips)
+      for (const o of p.clips) {
+        if (o.trackId !== c.trackId || ids.includes(o.id)) continue
+        const after = o.start - ops.clipEnd(c)
+        const before = ops.clipEnd(o) - c.start
+        if (by > 0 && after > -1e-6) dt = Math.min(dt, Math.max(0, after))
+        if (by < 0 && before < 1e-6) dt = Math.max(dt, Math.min(0, before))
+      }
+    for (const c of clips) c.start = ops.round(c.start + dt)
   }, `nudge:${ids.join(',')}`)
 }
 
 // ---------- project files ----------
 
-export function newProjectAction(): void {
-  if (uiState.get().dirty && !confirm('Discard unsaved changes and start a new project?')) return
+const discardChanges = async (next: string): Promise<boolean> =>
+  !uiState.get().dirty || (await ask({ title: 'Discard unsaved changes?', body: `“${projectState.get().name}” has edits that are not saved. ${next} drops them.`, action: 'Discard changes', danger: true })) === true
+
+export async function newProjectAction(): Promise<void> {
+  if (!(await discardChanges('Starting a new project'))) return
   loadProject({ app: 'cutwise', project: newProject(), transcripts: {} }, null)
   mediaCache.set({})
 }
 
 export async function openProjectAction(): Promise<void> {
-  if (uiState.get().dirty && !confirm('Discard unsaved changes and open another project?')) return
+  if (!(await discardChanges('Opening another project'))) return
   const res = await window.api.openProjectDialog()
   if (!res) return
   loadProject(res.data, res.path)
@@ -249,8 +333,10 @@ export async function saveProjectAction(saveAs = false): Promise<void> {
   let path = uiState.get().projectPath
   if (!path || saveAs) path = await window.api.saveProjectDialog(projectState.get().name)
   if (!path) return
-  await window.api.writeProject(path, projectFile())
-  setUi({ projectPath: path, dirty: false })
+  const saved = projectFile()
+  await window.api.writeProject(path, saved)
+  // edits made while the file was being written are still unsaved
+  setUi({ projectPath: path, dirty: projectState.get() !== saved.project })
   toast(`Saved ${basename(path)}`)
 }
 

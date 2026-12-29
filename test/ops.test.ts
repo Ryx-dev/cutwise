@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { newProject } from '../src/shared/defaults.ts'
-import { addGenericClip, addMarker, addMediaClip, detachAudio, linkedTracks, removeRanges, rippleDeleteRange, silenceToTimelineRanges, splitClip } from '../src/shared/ops.ts'
-import type { Asset, CaptionsData, Project } from '../src/shared/types.ts'
+import { addGenericClip, addMarker, addMediaClip, clipEnd, detachAudio, freezeFrame, isFree, linkedTracks, removeRanges, rippleDeleteRange, setSpeed, settleClip, silenceToTimelineRanges, splitClip, trimClip } from '../src/shared/ops.ts'
+import { propAt } from '../src/shared/anim.ts'
+import type { Asset, CaptionsData, Easing, Project } from '../src/shared/types.ts'
 
 const asset = (id: string, kind: Asset['kind'], duration: number): Asset => ({ id, name: id, path: `C:/${id}`, kind, duration, width: 1920, height: 1080, fps: 30, hasAudio: kind !== 'image' })
 
@@ -80,4 +81,90 @@ test('linkedTracks finds detached audio', () => {
   const a = detachAudio(p, v.id)
   assert.deepEqual(linkedTracks(p, v).sort(), [v.trackId, a.trackId].sort())
   assert.equal(v.muted, true)
+})
+
+const noOverlaps = (p: Project): void => {
+  for (const c of p.clips) assert.ok(isFree(p, c.trackId, c.start, clipEnd(c), [c.id]), `${c.name} overlaps on its track`)
+}
+
+for (const ease of ['linear', 'ease-in', 'ease-out', 'ease-in-out', 'hold'] as Easing[]) {
+  test(`a split or trim between keyframes keeps the motion at the cut (${ease})`, () => {
+    const make = () => {
+      const p = newProject()
+      const c = addGenericClip(p, 'text', { text: 'hi' }, { start: 2, duration: 10 })
+      c.keyframes = { x: [{ t: 1, v: 0, ease }, { t: 9, v: 0.8 }] }
+      return { p, c, before: structuredClone(c) }
+    }
+    const close = (a: number, b: number): void => assert.ok(Math.abs(a - b) < 1e-3, `${a} should be ${b}`)
+
+    const { p, c, before } = make()
+    const [, rightId] = splitClip(p, c.id, 6)
+    const right = p.clips.find((x) => x.id === rightId)!
+    close(propAt(c, 'x', 0), propAt(before, 'x', 0))
+    close(propAt(c, 'x', 4), propAt(before, 'x', 4))
+    close(propAt(right, 'x', 0), propAt(before, 'x', 4))
+    close(propAt(right, 'x', 6), propAt(before, 'x', 10))
+
+    const t = make()
+    trimClip(t.p, t.c.id, 5, 8)
+    close(propAt(t.c, 'x', 0), propAt(t.before, 'x', 3))
+    close(propAt(t.c, 'x', 3), propAt(t.before, 'x', 6))
+  })
+}
+
+test('the half of a split with no keyframes left keeps the value it had', () => {
+  const p = newProject()
+  const c = addGenericClip(p, 'text', { text: 'hi' }, { start: 0, duration: 10 })
+  c.keyframes = { scale: [{ t: 1, v: 1 }, { t: 2, v: 3 }] }
+  const [, rightId] = splitClip(p, c.id, 5)
+  const right = p.clips.find((x) => x.id === rightId)!
+  assert.equal(propAt(right, 'scale', 0), 3)
+  assert.equal(right.transform.scale, 3)
+  assert.equal(right.keyframes!.scale, undefined)
+})
+
+test('freezeFrame at the edges of a clip holds before or after it instead of overlapping', () => {
+  for (const t of [0, 0.02, 5, 9.99]) {
+    const p = newProject()
+    const video = asset('v', 'video', 10)
+    p.assets.push(video)
+    const first = addMediaClip(p, video)
+    const next = addMediaClip(p, video)
+    freezeFrame(p, first.id, t, 2)
+    noOverlaps(p)
+    assert.equal(next.start, 12)
+  }
+})
+
+test('settleClip hops to the nearest free track and leaves a free clip alone', () => {
+  const p = newProject()
+  const a = addGenericClip(p, 'text', { text: 'a' }, { start: 0, duration: 4 })
+  const b = addGenericClip(p, 'text', { text: 'b' }, { start: 6, duration: 4, trackId: a.trackId })
+  settleClip(p, b.id)
+  assert.equal(b.trackId, a.trackId)
+  b.start = 2
+  settleClip(p, b.id)
+  assert.notEqual(b.trackId, a.trackId)
+  noOverlaps(p)
+})
+
+test('a clip added to a busy spot on a chosen track does not overlap', () => {
+  const p = newProject()
+  const video = asset('v', 'video', 10)
+  p.assets.push(video)
+  const first = addMediaClip(p, video)
+  addMediaClip(p, video, { trackId: first.trackId, start: 4 })
+  noOverlaps(p)
+})
+
+test('slowing a clip pushes the clips after it only as far as needed', () => {
+  const p = newProject()
+  const video = asset('v', 'video', 4)
+  p.assets.push(video)
+  const a = addMediaClip(p, video, { start: 0 })
+  const b = addMediaClip(p, video, { start: 5 })
+  const c = addMediaClip(p, video, { start: 20 })
+  setSpeed(p, a.id, 0.5)
+  assert.deepEqual([a, b, c].map((x) => x.start), [0, 8, 20])
+  noOverlaps(p)
 })

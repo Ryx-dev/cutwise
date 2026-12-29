@@ -39,6 +39,7 @@ const toClaude = (m: McpServerConfig): Record<string, unknown> =>
 
 let session: AgentSession | null = null
 let sessionKey = ''
+let owner = {} // identifies the current session: a stopped one may still report errors while it shuts down
 let claudeId: string | undefined // keeps the Claude conversation across model/effort changes
 
 function createSession(host: AgentHost, s: Settings, emit: (e: AgentEvent) => void): AgentSession {
@@ -101,12 +102,12 @@ export function registerAgentIpc(host: AgentHost): void {
   const current = (): AgentSession | null => {
     const s = getSettings()
     const key = JSON.stringify([s.provider, s.claudeModel, s.claudeEffort, s.agyModel, s.agyEffort, s.claudePath, s.agyPath, s.extraMcpServers, s.autoApproveAgentTools])
-    if (session && key !== sessionKey) {
-      session.dispose()
-      session = null
-    }
+    if (key !== sessionKey) disposeAgent()
     try {
-      session ??= createSession(host, s, emit)
+      if (!session) {
+        const me = (owner = {})
+        session = createSession(host, s, (e) => me === owner && emit(e))
+      }
     } catch (e) {
       emit({ kind: 'error', message: e instanceof Error ? e.message : String(e) })
       emit({ kind: 'status', status: 'idle' })
@@ -123,14 +124,14 @@ export function registerAgentIpc(host: AgentHost): void {
   })
   ipcMain.handle('agent:cancel', () => session?.cancel())
   ipcMain.handle('agent:reset', () => {
-    session?.dispose()
-    session = null
+    disposeAgent()
     claudeId = undefined
   })
   ipcMain.on('agent:permission', (_e, requestId: string, optionId: string | null) => session?.respondPermission(requestId, optionId))
 }
 
 export function disposeAgent(): void {
+  owner = {}
   session?.dispose()
   session = null
 }

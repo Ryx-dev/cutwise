@@ -34,6 +34,21 @@ export function mediaEl(c: Clip, a: Asset): El {
   return el
 }
 
+let audio: AudioContext | null = null
+const boosts = new WeakMap<El, GainNode>()
+/** Set the volume. An element stops at 1, so louder clips go through a gain node and sound as they export. */
+export function setGain(el: El, gain: number): void {
+  el.volume = Math.min(1, gain)
+  let boost = boosts.get(el)
+  if (!boost && gain > 1) {
+    audio ??= new AudioContext()
+    boost = audio.createGain()
+    audio.createMediaElementSource(el).connect(boost).connect(audio.destination)
+    boosts.set(el, boost)
+  }
+  if (boost) boost.gain.value = Math.max(1, gain)
+}
+
 export const existingEl = (clipId: string): El | undefined => els.get(clipId)?.el
 
 export function imageEl(a: Asset): HTMLImageElement {
@@ -65,6 +80,7 @@ function dispose(id: string): void {
   const hit = els.get(id)
   if (!hit) return
   hit.el.pause()
+  boosts.get(hit.el)?.disconnect()
   hit.el.removeAttribute('src')
   hit.el.load()
   els.delete(id)

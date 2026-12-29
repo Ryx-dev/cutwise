@@ -1,4 +1,4 @@
-import type { AudioMixInput, Keyframe } from './types.ts'
+import type { AudioMixInput, Easing, Keyframe } from './types.ts'
 
 const n = (v: number): string => String(Math.round(v * 10000) / 10000)
 
@@ -18,7 +18,14 @@ export function atempoChain(speed: number): string[] {
   return out
 }
 
-/** Piecewise-linear ffmpeg expression of keyframes over t (seconds from clip start). */
+/** ffmpeg form of the easing curves in anim.ts; k is the progress through the segment, 0..1. */
+const CURVE: Partial<Record<Easing, (k: string) => string>> = {
+  'ease-in': (k) => `pow(${k},3)`,
+  'ease-out': (k) => `(1-pow(1-${k},3))`,
+  'ease-in-out': (k) => `if(lt(${k},0.5),4*pow(${k},3),1-pow(2-2*${k},3)/2)`
+}
+
+/** ffmpeg expression of keyframes over t (seconds from clip start). */
 export function keyframeExpr(kfs: Keyframe[]): string {
   const k = [...kfs].sort((a, b) => a.t - b.t)
   let e = n(k[k.length - 1].v)
@@ -26,7 +33,9 @@ export function keyframeExpr(kfs: Keyframe[]): string {
     const a = k[i]
     const b = k[i + 1]
     const span = b.t - a.t
-    const seg = a.ease === 'hold' || span <= 0 ? n(a.v) : `${n(a.v)}+(${n(b.v - a.v)})*(t-${n(a.t)})/${n(span)}`
+    const curve = a.ease && CURVE[a.ease]
+    const ramp = curve ? curve(`((t-${n(a.t)})/${n(span)})`) : `(t-${n(a.t)})/${n(span)}`
+    const seg = a.ease === 'hold' || span <= 0 ? n(a.v) : `${n(a.v)}+(${n(b.v - a.v)})*${ramp}`
     e = `if(lt(t,${n(b.t)}),${seg},${e})`
   }
   return `if(lt(t,${n(k[0].t)}),${n(k[0].v)},${e})`

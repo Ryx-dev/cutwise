@@ -1,6 +1,7 @@
 // Pure editing operations on a Project. Every function mutates the project passed in;
 // callers clone first (the store does this so each command is one undo step).
-import type { AnimProp, Asset, Clip, ClipType, Keyframe, Marker, Project, Track, TrackKind } from './types.ts'
+import type { AnimProp, Asset, Clip, ClipType, Easing, Keyframe, Marker, Project, Track, TrackKind } from './types.ts'
+import { evalKeyframes } from './anim.ts'
 import { defaultTransform, newTrack, uid } from './defaults.ts'
 
 export const MIN_CLIP = 0.05
@@ -124,7 +125,24 @@ function placeClip(p: Project, clip: Clip, o: NewClipOptions): Clip {
   clip.start = Math.max(0, round(clip.start))
   clip.duration = Math.max(MIN_CLIP, round(clip.duration))
   p.clips.push(clip)
+  settleClip(p, clip.id)
   return clip
+}
+
+/**
+ * A clip left on occupied space hops to the nearest free track of its kind, or a new one.
+ * `together`: clips that moved along with it and may not count as occupying the space.
+ */
+export function settleClip(p: Project, clipId: string, together: string[] = [clipId]): void {
+  const c = getClip(p, clipId)
+  if (isFree(p, c.trackId, c.start, clipEnd(c), [clipId, ...together])) return
+  const from = getTrack(p, c.trackId)
+  const distance = (t: Track): number => Math.abs(p.tracks.indexOf(t) - p.tracks.indexOf(from))
+  const free = p.tracks
+    .filter((t) => t.kind === from.kind && !t.locked && t !== from)
+    .sort((a, b) => distance(a) - distance(b))
+    .find((t) => isFree(p, t.id, c.start, clipEnd(c)))
+  c.trackId = (free ?? addTrack(p, from.kind)).id
 }
 
 export function addMediaClip(p: Project, asset: Asset, o: NewClipOptions & { srcIn?: number } = {}): Clip {
@@ -165,12 +183,47 @@ export function addGenericClip(p: Project, type: ClipType, fields: Partial<Clip>
 
 // ---------- keyframes ----------
 
-function shiftKeyframes(c: Clip, dt: number, keep: (t: number) => boolean): void {
+/**
+ * Easing for the part of an eased segment that survives a cut at progress k (0..1).
+ * shortcut: the part of a curve no easing matches becomes linear, add bezier easings if that shows.
+ */
+function partEase(ease: Easing | undefined, k: number, side: 'head' | 'tail'): Easing | undefined {
+  if (!ease || ease === 'linear' || ease === 'hold') return ease
+  if (side === 'head' ? k > 0.75 : k < 0.25) return ease // nearly the whole curve is left
+  if (ease === 'ease-in-out') return side === 'head' ? 'ease-in' : 'ease-out'
+  return (ease === 'ease-in') === (side === 'head') ? ease : 'linear'
+}
+
+/** Keep the part of every keyframe track between clip-local times `from` and `to`, so motion looks the same after a cut. */
+function cutKeyframes(c: Clip, from: number, to: number): void {
   if (!c.keyframes) return
   for (const prop of Object.keys(c.keyframes) as AnimProp[]) {
-    const list = (c.keyframes[prop] ?? []).map((k) => ({ ...k, t: round(k.t + dt) })).filter((k) => keep(k.t))
-    if (list.length) c.keyframes[prop] = list
-    else delete c.keyframes[prop]
+    const all = c.keyframes[prop] ?? []
+    if (!all.length || to < all[0].t - EPS || from > all[all.length - 1].t + EPS) {
+      // only the constant stretch before the first or after the last keyframe is left
+      const v = all.length ? evalKeyframes(all, from) : null
+      if (prop === 'volume' && v !== null) c.keyframes[prop] = [{ t: 0, v }]
+      else {
+        if (prop !== 'volume' && v !== null) c.transform[prop] = v
+        delete c.keyframes[prop]
+      }
+      continue
+    }
+    let list = all
+    for (const [t, side] of [[to, 'head'], [from, 'tail']] as const) {
+      const i = list.findIndex((k) => k.t > t + EPS)
+      const a = list[i - 1]
+      const b = list[i]
+      const kept = list.filter((k) => (side === 'head' ? k.t <= t + EPS : k.t >= t - EPS))
+      if (a && b && t - a.t > EPS) {
+        const ease = partEase(a.ease, (t - a.t) / (b.t - a.t), side)
+        const v = evalKeyframes(all, t)
+        if (side === 'head') kept.splice(-1, 1, { ...a, ease }, { t, v })
+        else kept.unshift({ t, v, ease })
+      }
+      list = kept
+    }
+    c.keyframes[prop] = list.map((k) => ({ ...k, t: round(k.t - from) }))
   }
 }
 
@@ -216,8 +269,8 @@ export function splitClip(p: Project, clipId: string, t: number): [string, strin
     right.fadeIn = 0
     c.fadeOut = 0
   }
-  shiftKeyframes(c, 0, (k) => k <= local + EPS)
-  shiftKeyframes(right, -local, (k) => k >= -EPS)
+  cutKeyframes(right, local, right.duration + local)
+  cutKeyframes(c, 0, local)
   shiftCaptions(c, 0, 0, local)
   shiftCaptions(right, -local, 0, right.duration)
   p.clips.splice(p.clips.indexOf(c) + 1, 0, right)
@@ -243,7 +296,7 @@ export function trimClip(p: Project, clipId: string, newStart?: number, newEnd?:
   if (end - start < MIN_CLIP) throw new Error('Trim would make the clip shorter than 0.05s.')
   const dStart = start - c.start
   if (hasTime(c) && !c.freeze) c.srcIn = round(Math.max(0, (c.srcIn ?? 0) + dStart * speed), 4)
-  shiftKeyframes(c, -dStart, (k) => k >= -EPS && k <= end - start + EPS)
+  cutKeyframes(c, dStart, dStart + end - start)
   shiftCaptions(c, -dStart, 0, end - start)
   c.start = round(start)
   c.duration = round(end - start)
@@ -267,6 +320,13 @@ export function setSpeed(p: Project, clipId: string, speed: number): void {
   c.duration = round(Math.max(MIN_CLIP, c.duration * ratio))
   if (c.keyframes) for (const prop of Object.keys(c.keyframes) as AnimProp[]) c.keyframes[prop] = c.keyframes[prop]!.map((k) => ({ ...k, t: round(k.t * ratio) }))
   c.speed = s
+  // a slower clip is longer: push the clips after it just far enough
+  let end = clipEnd(c)
+  for (const o of p.clips.filter((x) => x.trackId === c.trackId && x.id !== c.id && x.start >= c.start).sort((a, b) => a.start - b.start)) {
+    if (o.start >= end - EPS) break
+    o.start = round(end)
+    end = clipEnd(o)
+  }
 }
 
 // ---------- delete / ripple ----------
@@ -356,9 +416,9 @@ export function closeGaps(p: Project, trackId: string): void {
   }
 }
 
-export function duplicateClip(p: Project, clipId: string): Clip {
+export function duplicateClip(p: Project, clipId: string, start?: number): Clip {
   const c = getClip(p, clipId)
-  const copy: Clip = { ...structuredClone(c), id: uid('c'), start: clipEnd(c) }
+  const copy: Clip = { ...structuredClone(c), id: uid('c'), start: round(start ?? clipEnd(c)) }
   if (!isFree(p, c.trackId, copy.start, clipEnd(copy))) copy.trackId = pickTrack(p, c.type, copy.start, copy.duration).id
   p.clips.push(copy)
   return copy
@@ -368,12 +428,15 @@ export function duplicateClip(p: Project, clipId: string): Clip {
 export function freezeFrame(p: Project, clipId: string, t: number, duration: number): Clip {
   const c = getClip(p, clipId)
   if (c.type !== 'video') throw new Error('Freeze frame needs a video clip.')
-  const srcAt = timelineToSource(c, t)
-  for (const other of p.clips) if (other.trackId === c.trackId && other.start >= t - EPS && other.id !== c.id) other.start = round(other.start + duration)
-  let rightId: string | null = null
-  if (t - c.start > MIN_CLIP && clipEnd(c) - t > MIN_CLIP) rightId = splitClip(p, c.id, t)[1]
-  if (rightId) getClip(p, rightId).start = round(t + duration)
-  const freeze: Clip = { ...structuredClone(c), id: uid('c'), name: `${c.name} (freeze)`, start: round(t), duration: round(duration), srcIn: round(srcAt, 4), freeze: true, muted: true, animIn: null, animOut: null, keyframes: undefined }
+  const srcAt = timelineToSource(c, Math.max(c.start, Math.min(t, clipEnd(c) - 1 / p.fps)))
+  // too close to an edge to split: hold before or after the whole clip
+  let at = t - c.start < clipEnd(c) - t ? c.start : clipEnd(c)
+  if (t - c.start > MIN_CLIP && clipEnd(c) - t > MIN_CLIP) {
+    splitClip(p, c.id, t)
+    at = round(t)
+  }
+  for (const o of p.clips) if (o.trackId === c.trackId && o.start >= at - EPS) o.start = round(o.start + duration)
+  const freeze: Clip = { ...structuredClone(c), id: uid('c'), name: `${c.name} (freeze)`, start: round(at), duration: round(duration), srcIn: round(srcAt, 4), freeze: true, muted: true, animIn: null, animOut: null, keyframes: undefined }
   p.clips.push(freeze)
   return freeze
 }

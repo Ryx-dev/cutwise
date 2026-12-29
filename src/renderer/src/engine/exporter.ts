@@ -2,12 +2,13 @@
 // decoded by ffmpeg (frame readers) for video, and lets ffmpeg mix the soundtrack.
 import type { AudioMixInput, Clip, Project } from '../../../shared/types.ts'
 import { clipEnd, projectDuration, timelineToSource } from '../../../shared/ops.ts'
-import { projectState, setUi, uiState } from '../store.ts'
+import { errText, projectState, setUi, uiState } from '../store.ts'
 import { imageEl } from './media-pool.ts'
 import { handleAfter, renderFrame, type Drawable } from './render.ts'
 
 export interface ExportRequest {
   outPath: string
+  replace?: boolean // overwrite outPath when it exists
   crf?: number
   fps?: number
   width?: number
@@ -71,7 +72,9 @@ export async function exportVideo(req: ExportRequest): Promise<string> {
   const readers = new Map<string, string>()
   let job: string | null = null
   try {
-    job = await api.exportStart({ outPath: req.outPath, width: W, height: H, fps, duration, crf: req.crf ?? 18 }, audioPlan(p, start, end))
+    const same = (path: string): string => path.replace(/\//g, '\\').toLowerCase()
+    if (p.assets.some((a) => same(a.path) === same(req.outPath))) throw new Error('This project uses that file. Export to another one.')
+    job = await api.exportStart({ outPath: req.outPath, width: W, height: H, fps, duration, crf: req.crf ?? 18, replace: req.replace }, audioPlan(p, start, end))
     const canvas = document.createElement('canvas')
     canvas.width = W
     canvas.height = H
@@ -123,7 +126,7 @@ export async function exportVideo(req: ExportRequest): Promise<string> {
   } catch (e) {
     for (const id of readers.values()) void api.frameReaderClose(id)
     if (job) await api.exportCancel(job).catch(() => undefined)
-    const msg = e instanceof Error ? e.message : String(e)
+    const msg = errText(e)
     setUi({ exportJob: { status: msg === 'cancelled' ? 'cancelled' : 'error', progress: uiState.get().exportJob?.progress ?? 0, message: msg } })
     throw e
   } finally {

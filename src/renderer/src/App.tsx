@@ -1,22 +1,26 @@
 // Editor shell: layout, keyboard shortcuts, autosave/restore, and the bridge that lets AI agents edit.
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { newProject } from '../../shared/defaults.ts'
 import { addMarker, projectDuration } from '../../shared/ops.ts'
-import { addCaptions, installToolBridge } from './ai/tool-exec.ts'
+import { installToolBridge } from './ai/tool-exec.ts'
 import {
   copySelection,
   deleteSelection,
   duplicateSelection,
   ensureMediaInfo,
   importDialog,
+  importDropped,
   newProjectAction,
   nudgeSelection,
   openProjectAction,
   pasteAtPlayhead,
   saveProjectAction,
-  splitAtPlayhead
+  splitAtPlayhead,
+  stepClip,
+  stepFrames,
+  trimToPlayhead
 } from './actions.ts'
-import { commit, loadProject, projectFile, projectState, redo, seek, setUi, timeState, toast, uiState, undo } from './store.ts'
+import { ask, attempt, commit, loadProject, projectFile, projectState, redo, seek, setUi, timeState, uiState, undo } from './store.ts'
 import { togglePlay } from './engine/player.ts'
 import Toolbar from './ui/Toolbar.tsx'
 import LeftPanel from './ui/LeftPanel.tsx'
@@ -26,85 +30,132 @@ import Timeline from './ui/Timeline.tsx'
 import ChatPanel from './ui/ChatPanel.tsx'
 import SettingsDialog from './ui/SettingsDialog.tsx'
 import ExportDialog from './ui/ExportDialog.tsx'
-import { startResize } from './ui/resize.ts'
+import { Resizer } from './ui/resize.tsx'
+import { MenuHost, QuestionDialog, Tabs, Toast } from './ui/common.tsx'
 
-const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+// :focus-visible turns true on the first key press after a click, so remember how focus got where it is
+let clicked = false
+const onPointerDown = (): void => void (clicked = true)
+
+/** Does the focused control use this key itself? The editor gets all other keys. */
+function ownsKey(el: Element, key: string): boolean {
+  if (el.closest('textarea, select, [contenteditable="true"], [role="menu"]')) return true
+  if (el instanceof HTMLInputElement) {
+    if (el.type === 'range') return /^(Arrow|Home|End|Page)/.test(key)
+    if (el.type === 'checkbox') return key === ' '
+    return el.type !== 'color'
+  }
+  // Space presses a button that was reached with the keyboard; after a mouse click it plays
+  return key === ' ' && !clicked && el.matches('button, summary')
+}
 
 function onKey(e: KeyboardEvent): void {
-  if ((e.target as HTMLElement).closest?.('input, textarea, select, [contenteditable="true"]')) return
-  if (uiState.get().showExport || uiState.get().showSettings) return
+  if (e.key === 'Tab') clicked = false
+  if (e.defaultPrevented || document.querySelector('dialog[open]')) return
   const run = (f: () => unknown): void => {
     e.preventDefault()
-    try {
-      const r = f()
-      if (r instanceof Promise) r.catch((err) => toast(errText(err), 'error'))
-    } catch (err) {
-      toast(errText(err), 'error')
-    }
+    attempt(f)
   }
   const k = e.key.toLowerCase()
-  const frame = 1 / projectState.get().fps
-  const t = timeState.get().t
-  if (e.ctrlKey || e.metaKey) {
-    if (k === 'z' && !e.shiftKey) return run(() => undo())
-    if (k === 'y' || (k === 'z' && e.shiftKey)) return run(() => redo())
-    if (k === 'c') return run(copySelection)
-    if (k === 'v') return run(pasteAtPlayhead)
-    if (k === 'd') return run(duplicateSelection)
+  const ctrl = e.ctrlKey || e.metaKey
+  if (ctrl) {
+    // these work while typing too
     if (k === 's') return run(() => saveProjectAction(e.shiftKey))
     if (k === 'o') return run(openProjectAction)
     if (k === 'n') return run(newProjectAction)
     if (k === 'i') return run(importDialog)
     if (k === 'e') return run(() => setUi({ showExport: true }))
+  }
+  if (ownsKey(e.target as Element, e.key)) return
+  if (ctrl) {
+    if (k === 'z' && !e.shiftKey) return run(() => undo())
+    if (k === 'y' || (k === 'z' && e.shiftKey)) return run(() => redo())
+    if (k === 'c') return run(copySelection)
+    if (k === 'v') return run(pasteAtPlayhead)
+    if (k === 'd') return run(duplicateSelection)
+    if (k === 'b') return run(splitAtPlayhead)
     if (k === 'a') return run(() => setUi({ selection: projectState.get().clips.map((c) => c.id) }))
     return
   }
-  switch (e.key) {
+  const arrow = k.startsWith('arrow')
+  if (e.altKey && !arrow) return
+  // a held key keeps moving things, but does not split or play again and again
+  if (e.repeat && !arrow) return e.preventDefault()
+  const dir = k === 'arrowleft' ? -1 : 1
+  switch (k) {
     case ' ':
       return run(togglePlay)
     case 's':
-    case 'S':
       return run(splitAtPlayhead)
-    case 'Delete':
-    case 'Backspace':
-      return run(() => deleteSelection(e.shiftKey))
-    case 'ArrowLeft':
-      return run(() => (e.altKey ? nudgeSelection(-frame) : seek(t - (e.shiftKey ? 1 : frame))))
-    case 'ArrowRight':
-      return run(() => (e.altKey ? nudgeSelection(frame) : seek(Math.min(projectDuration(projectState.get()), t + (e.shiftKey ? 1 : frame)))))
-    case 'Home':
-      return run(() => seek(0))
-    case 'End':
-      return run(() => seek(projectDuration(projectState.get())))
+    case 'q':
+      return run(() => trimToPlayhead('start'))
+    case 'w':
+      return run(() => trimToPlayhead('end'))
+    case 'n':
+      return run(() => setUi({ snap: !uiState.get().snap }))
     case 'm':
-    case 'M':
-      return run(() => commit((p) => void addMarker(p, t)))
-    case 'Escape':
+      return run(() => commit((p) => void addMarker(p, timeState.get().t)))
+    case 'delete':
+    case 'backspace':
+      return run(() => deleteSelection(e.shiftKey))
+    case 'arrowleft':
+    case 'arrowright': {
+      const { fps } = projectState.get()
+      return run(() => (e.altKey ? nudgeSelection(dir / fps) : stepFrames(e.shiftKey ? dir * fps : dir)))
+    }
+    case 'arrowup':
+      return run(() => stepClip(-1))
+    case 'arrowdown':
+      return run(() => stepClip(1))
+    case 'home':
+      return run(() => seek(0))
+    case 'end':
+      return run(() => seek(projectDuration(projectState.get())))
+    case 'escape':
       return run(() => setUi({ selection: [] }))
   }
 }
 
-export default function App(): React.ReactNode {
-  const ui = uiState.use()
+/** After a slider, list or color was changed with the mouse, keys go to the editor again. */
+function releaseFocus(e: Event): void {
+  const el = e.target as HTMLElement
+  if (el.matches('select, input:is([type="range"], [type="checkbox"], [type="color"])') && !el.matches(':focus-visible')) el.blur()
+}
+
+const NOTHING = (): Parameters<typeof window.api.writeAutosave>[0] => ({ app: 'cutwise', project: newProject(), transcripts: {} })
+
+async function offerAutosave(): Promise<void> {
+  const file = await window.api.readAutosave()
+  if (!file?.project.clips.length || projectState.get().clips.length) return
+  const restore = await ask({ title: 'Restore your last session?', body: `“${file.project.name}” was closed with unsaved changes.`, action: 'Restore', cancel: 'Discard' })
+  if (restore === null) return // dismissed: offered again next time
+  if (!restore) return window.api.writeAutosave(NOTHING())
+  loadProject(file, null)
+  setUi({ dirty: true })
+  for (const a of file.project.assets) void ensureMediaInfo(a)
+}
+
+const SIDE = [
+  { id: 'details', label: 'Details' },
+  { id: 'chat', label: 'Chat' }
+] as const
+
+export default function App(): ReactNode {
+  const chatOpen = uiState.use((u) => u.chatOpen)
+  const showSettings = uiState.use((u) => u.showSettings)
+  const showExport = uiState.use((u) => u.showExport)
 
   useEffect(() => installToolBridge(), [])
 
   useEffect(() => {
+    window.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-
-  // captions requested from the left panel
-  useEffect(() => {
-    const f = (e: Event): void => {
-      toast('Generating captions… (the first run downloads the speech model)')
-      addCaptions((e as CustomEvent).detail ?? {}).then(
-        () => toast('Captions added'),
-        (err) => toast(errText(err), 'error')
-      )
+    window.addEventListener('change', releaseFocus)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('change', releaseFocus)
     }
-    window.addEventListener('cutwise:captions', f)
-    return () => window.removeEventListener('cutwise:captions', f)
   }, [])
 
   // autosave unsaved work; offer it back after a crash or a close without saving
@@ -119,16 +170,10 @@ export default function App(): React.ReactNode {
     })
     const offUi = uiState.subscribe(() => {
       const dirty = uiState.get().dirty
-      if (wasDirty && !dirty) void window.api.writeAutosave({ app: 'cutwise', project: newProject(), transcripts: {} })
+      if (wasDirty && !dirty) void window.api.writeAutosave(NOTHING())
       wasDirty = dirty
     })
-    void window.api.readAutosave().then((file) => {
-      if (!file?.project.clips.length || projectState.get().clips.length) return
-      if (!confirm('Restore the unsaved project from your last session?')) return
-      loadProject(file, null)
-      setUi({ dirty: true })
-      for (const a of file.project.assets) void ensureMediaInfo(a)
-    })
+    attempt(offerAutosave)
     const beforeUnload = (e: BeforeUnloadEvent): void => {
       if (uiState.get().dirty && projectState.get().clips.length) e.preventDefault()
     }
@@ -142,7 +187,20 @@ export default function App(): React.ReactNode {
   }, [])
 
   return (
-    <div className="app">
+    <div
+      className={chatOpen ? 'app chat-open' : 'app'}
+      // files can be dropped anywhere; the timeline handles its own drops
+      onDragOver={(e) => {
+        if (e.defaultPrevented || !e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+      }}
+      onDrop={(e) => {
+        if (e.defaultPrevented || !e.dataTransfer.files.length) return
+        e.preventDefault()
+        attempt(() => importDropped(e.dataTransfer.files))
+      }}
+    >
       <Toolbar />
       <div className="workspace">
         <LeftPanel />
@@ -150,13 +208,21 @@ export default function App(): React.ReactNode {
         <Inspector />
       </div>
       <div className="timeline-area">
-        <div className="timeline-resizer" onPointerDown={(e) => startResize(e, '--timeline-h', 160, 640)} />
+        <Resizer panel="--timeline-h" />
         <Timeline />
       </div>
-      {ui.chatOpen && <ChatPanel />}
-      {ui.showSettings && <SettingsDialog />}
-      {ui.showExport && <ExportDialog />}
-      {ui.toast && <div className={`toast ${ui.toast.kind === 'error' ? 'error' : ''}`}>{ui.toast.text}</div>}
+      {chatOpen && (
+        <div className="chat-area">
+          <Resizer panel="--chat-w" />
+          <ChatPanel />
+        </div>
+      )}
+      <Tabs className="tabs side-tabs" label="Side panel" tabs={[...SIDE]} value={chatOpen ? 'chat' : 'details'} onChange={(id) => setUi({ chatOpen: id === 'chat' })} />
+      {showSettings && <SettingsDialog />}
+      {showExport && <ExportDialog />}
+      <QuestionDialog />
+      <MenuHost />
+      <Toast />
     </div>
   )
 }

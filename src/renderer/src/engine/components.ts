@@ -1,6 +1,7 @@
 // Motion-graphics components: pure Canvas2D renderers, deterministic in t
 // (export renders frames out of order, so no internal state or unseeded randomness).
 import { clamp, ease } from '../../../shared/anim.ts'
+import { ACCENT } from '../../../shared/defaults.ts'
 
 export type PropType = 'string' | 'text' | 'number' | 'color' | 'boolean' | 'select' | 'list'
 export interface PropDef {
@@ -328,7 +329,7 @@ function arrowHead(ctx: Ctx, x: number, y: number, angle: number, size: number):
 }
 
 const PLATFORM_COLORS: Record<string, string> = {
-  generic: '#7c5cff',
+  generic: ACCENT,
   youtube: '#ff2d2d',
   instagram: '#d62976',
   tiktok: '#25c7d9',
@@ -354,7 +355,7 @@ const defs: ComponentDef[] = [
       size: prop.num('Title size', 190, 40, 420, 1, 'px at 1080p'),
       color: prop.color('Title color', '#ffffff'),
       subtitleColor: prop.color('Subtitle color', '#d3d6e2'),
-      accent: prop.color('Accent', '#7c5cff'),
+      accent: prop.color('Accent', ACCENT),
       background: prop.select('Background', 'none', ['none', 'solid', 'gradient'], 'none keeps the video visible'),
       bgColor: prop.color('Background color', '#0b0d12'),
       y: prop.num('Vertical position', 0.5, 0, 1, 0.01, '0 top .. 1 bottom')
@@ -362,7 +363,7 @@ const defs: ComponentDef[] = [
     render({ ctx, W, H, t, duration, props }) {
       const u = unit(W, H)
       const { oe } = life(t, duration, 0.8, 0.45)
-      const accent = col(props, 'accent', '#7c5cff')
+      const accent = col(props, 'accent', ACCENT)
       const bg = str(props, 'background')
       if (bg === 'solid' || bg === 'gradient') {
         ctx.save()
@@ -432,7 +433,7 @@ const defs: ComponentDef[] = [
       name: prop.str('Name', 'Alex Morgan'),
       role: prop.str('Role', 'Product Designer'),
       position: prop.select('Position', 'bottom-left', ['bottom-left', 'bottom-right', 'top-left', 'top-right']),
-      accent: prop.color('Accent', '#7c5cff'),
+      accent: prop.color('Accent', ACCENT),
       bg: prop.color('Box color', '#0f1117'),
       bgOpacity: prop.num('Box opacity', 0.88, 0, 1, 0.01),
       textColor: prop.color('Name color', '#ffffff'),
@@ -469,7 +470,7 @@ const defs: ComponentDef[] = [
       shadow(ctx, 'rgba(0,0,0,0.35)', 22 * u, 0, 8 * u)
       ctx.fillStyle = alpha(col(props, 'bg', '#0f1117'), num(props, 'bgOpacity', 0.88))
       ctx.fillRect(bx, y, bw, boxH)
-      ctx.fillStyle = col(props, 'accent', '#7c5cff')
+      ctx.fillStyle = col(props, 'accent', ACCENT)
       const bh = boxH * barP
       ctx.fillRect(right ? x + boxW : x, y + (boxH - bh) / 2, barW, bh)
       noShadow(ctx)
@@ -502,7 +503,7 @@ const defs: ComponentDef[] = [
       position: prop.select('Position', 'center', ['center', 'bottom-left', 'top-left']),
       size: prop.num('Title size', 100, 30, 260, 1, 'px at 1080p'),
       color: prop.color('Title color', '#ffffff'),
-      accent: prop.color('Accent', '#a48bff')
+      accent: prop.color('Accent', '#ff9f5a')
     },
     render({ ctx, W, H, t, duration, props }) {
       const u = unit(W, H)
@@ -510,7 +511,7 @@ const defs: ComponentDef[] = [
       const size = num(props, 'size', 100) * u
       const labelSize = 32 * u
       const label = str(props, 'label').toUpperCase()
-      const accent = col(props, 'accent', '#a48bff')
+      const accent = col(props, 'accent', '#ff9f5a')
       font(ctx, size, 800)
       const lines = wrap(ctx, str(props, 'title'), W * 0.8)
       const titleW = widest(ctx, lines)
@@ -631,7 +632,7 @@ const defs: ComponentDef[] = [
       author: prop.str('Author', 'Leonardo da Vinci'),
       size: prop.num('Text size', 60, 24, 140, 1, 'px at 1080p'),
       color: prop.color('Text color', '#ffffff'),
-      accent: prop.color('Accent', '#a48bff'),
+      accent: prop.color('Accent', '#ff9f5a'),
       card: prop.bool('Card background', true),
       cardColor: prop.color('Card color', '#11131a'),
       cardOpacity: prop.num('Card opacity', 0.85, 0, 1, 0.01)
@@ -640,7 +641,7 @@ const defs: ComponentDef[] = [
       const u = unit(W, H)
       const { ie, oe } = life(t, duration, 0.6, 0.45)
       const size = num(props, 'size', 60) * u
-      const accent = col(props, 'accent', '#a48bff')
+      const accent = col(props, 'accent', '#ff9f5a')
       const card = flag(props, 'card')
       font(ctx, size, 400, 'Georgia', true)
       const lines = wrap(ctx, str(props, 'quote'), Math.min(W * 0.72, 1250 * u))
@@ -867,7 +868,7 @@ const defs: ComponentDef[] = [
       text: prop.str('Text', 'Link in bio'),
       subtext: prop.str('Subtext', '', 'Optional second line'),
       icon: prop.str('Emoji icon', '👉', 'Empty for none'),
-      bg: prop.color('Color', '#7c5cff'),
+      bg: prop.color('Color', ACCENT),
       textColor: prop.color('Text color', '#ffffff'),
       position: prop.select('Position', 'bottom-center', POSITIONS),
       pulse: prop.bool('Pulse', true),
@@ -897,7 +898,7 @@ const defs: ComponentDef[] = [
       ctx.translate(cx, cy + (1 - ie + oe) * 70 * u)
       ctx.scale(pulse, pulse)
       ctx.translate(-cx, -cy)
-      const base = col(props, 'bg', '#7c5cff')
+      const base = col(props, 'bg', ACCENT)
       const g = ctx.createLinearGradient(0, y, 0, y + h)
       g.addColorStop(0, shade(base, 0.14))
       g.addColorStop(1, shade(base, -0.12))
@@ -935,7 +936,7 @@ const defs: ComponentDef[] = [
     props: {
       mode: prop.select('Fills over', 'project', ['project', 'clip'], 'project: whole video; clip: this clip'),
       position: prop.select('Edge', 'bottom', ['bottom', 'top']),
-      color: prop.color('Color', '#7c5cff'),
+      color: prop.color('Color', ACCENT),
       trackColor: prop.color('Track color', '#ffffff'),
       trackOpacity: prop.num('Track opacity', 0.2, 0, 1, 0.01),
       thickness: prop.num('Thickness', 10, 2, 60, 1, 'px at 1080p'),
@@ -949,7 +950,7 @@ const defs: ComponentDef[] = [
       ctx.globalAlpha *= win(t, 0, 0.3) * (1 - win(t, duration - 0.3, 0.3))
       ctx.fillStyle = alpha(col(props, 'trackColor', '#ffffff'), num(props, 'trackOpacity', 0.2))
       ctx.fillRect(0, y, W, th)
-      const c = col(props, 'color', '#7c5cff')
+      const c = col(props, 'color', ACCENT)
       const g = ctx.createLinearGradient(0, 0, W, 0)
       g.addColorStop(0, shade(c, -0.15))
       g.addColorStop(1, shade(c, 0.25))
@@ -968,7 +969,7 @@ const defs: ComponentDef[] = [
       from: prop.num('Count from', 3, 1, 10, 1),
       endText: prop.str('End text', 'GO!', 'Shown after 1; empty for none'),
       color: prop.color('Number color', '#ffffff'),
-      accent: prop.color('Ring color', '#7c5cff'),
+      accent: prop.color('Ring color', ACCENT),
       ring: prop.bool('Ring', true),
       disc: prop.bool('Dark disc', true, 'Translucent disc behind the number'),
       scale: prop.num('Size', 1, 0.3, 2.5, 0.05)
@@ -1000,7 +1001,7 @@ const defs: ComponentDef[] = [
         ctx.beginPath()
         ctx.arc(cx, cy, R, 0, Math.PI * 2)
         ctx.stroke()
-        const accent = col(props, 'accent', '#7c5cff')
+        const accent = col(props, 'accent', ACCENT)
         const sweep = Math.PI * 2 * (isEnd ? ease.out(clamp(local / 0.4, 0, 1)) : 1 - local)
         if (sweep > 0.001) {
           ctx.strokeStyle = accent
@@ -1042,7 +1043,7 @@ const defs: ComponentDef[] = [
       font: prop.select('Font', 'Montserrat', ['Montserrat', 'Bebas Neue', 'Impact']),
       size: prop.num('Size', 180, 40, 400, 1, 'px at 1080p'),
       color: prop.color('Number color', '#ffffff'),
-      accent: prop.color('Label pill color', '#7c5cff')
+      accent: prop.color('Label pill color', ACCENT)
     },
     render({ ctx, W, H, t, duration, props }) {
       const u = unit(W, H)
@@ -1074,7 +1075,7 @@ const defs: ComponentDef[] = [
         font(ctx, labelSize, 800, 'Montserrat', false, 6 * u)
         const pw = ctx.measureText(label).width + 60 * u
         const py = top + size + 30 * u
-        ctx.fillStyle = col(props, 'accent', '#7c5cff')
+        ctx.fillStyle = col(props, 'accent', ACCENT)
         rr(ctx, W / 2 - pw / 2, py, pw, pillH, pillH / 2)
         ctx.fill()
         noShadow(ctx)
@@ -1095,8 +1096,8 @@ const defs: ComponentDef[] = [
       labels: prop.list('Labels', ['Jan', 'Feb', 'Mar', 'Apr', 'May']),
       values: prop.list('Values', ['12', '19', '27', '35', '48'], 'Numbers in the same order as labels'),
       suffix: prop.str('Value suffix', '', 'e.g. % or k'),
-      color: prop.color('Bar color', '#7c5cff'),
-      color2: prop.color('Bar top color', '#22d3ee'),
+      color: prop.color('Bar color', ACCENT),
+      color2: prop.color('Bar top color', '#ffb15c'),
       textColor: prop.color('Text color', '#ffffff'),
       card: prop.bool('Card background', true),
       cardColor: prop.color('Card color', '#11131a'),
@@ -1162,8 +1163,8 @@ const defs: ComponentDef[] = [
         const by = v >= 0 ? zeroY - bh : zeroY
         if (bh > 0.5) {
           const g = ctx.createLinearGradient(0, v >= 0 ? by : by + bh, 0, zeroY)
-          g.addColorStop(0, col(props, 'color2', '#22d3ee'))
-          g.addColorStop(1, col(props, 'color', '#7c5cff'))
+          g.addColorStop(0, col(props, 'color2', '#ffb15c'))
+          g.addColorStop(1, col(props, 'color', ACCENT))
           ctx.fillStyle = g
           rr(ctx, bx, by, bw, bh, Math.min(12 * u, bw / 2))
           ctx.fill()
@@ -1196,7 +1197,7 @@ const defs: ComponentDef[] = [
       interval: prop.num('Item interval', 0.6, 0.1, 3, 0.05, 'Seconds between items'),
       size: prop.num('Text size', 52, 24, 110, 1, 'px at 1080p'),
       color: prop.color('Text color', '#ffffff'),
-      accent: prop.color('Accent', '#7c5cff'),
+      accent: prop.color('Accent', ACCENT),
       card: prop.bool('Card background', true),
       cardColor: prop.color('Card color', '#11131a'),
       cardOpacity: prop.num('Card opacity', 0.86, 0, 1, 0.01)
@@ -1222,7 +1223,7 @@ const defs: ComponentDef[] = [
       const ch = titleH + itemsH + pad * 2
       const x0 = (W - cw) / 2
       const y0 = (H - ch) / 2
-      const accent = col(props, 'accent', '#7c5cff')
+      const accent = col(props, 'accent', ACCENT)
       ctx.globalAlpha *= 1 - oe
       if (flag(props, 'card')) {
         ctx.save()
@@ -1286,7 +1287,7 @@ const defs: ComponentDef[] = [
       y: prop.num('Target y', 0.45, 0, 1, 0.01, 'Arrow target, 0..1 of height'),
       side: prop.select('Label side', 'top-left', ['top-left', 'top-right', 'bottom-left', 'bottom-right'], 'Where the label sits relative to the target'),
       distance: prop.num('Distance', 260, 80, 800, 1, 'px at 1080p from label to target'),
-      bg: prop.color('Label color', '#7c5cff'),
+      bg: prop.color('Label color', ACCENT),
       color: prop.color('Text color', '#ffffff'),
       size: prop.num('Text size', 44, 20, 100, 1, 'px at 1080p')
     },
@@ -1307,7 +1308,7 @@ const defs: ComponentDef[] = [
       const m = 24 * u
       const bcx = clamp(tx + (side.endsWith('left') ? -1 : 1) * dist * 0.8, bw / 2 + m, W - bw / 2 - m)
       const bcy = clamp(ty + (side.startsWith('top') ? -1 : 1) * dist * 0.6, bh / 2 + m, H - bh / 2 - m)
-      const bg = col(props, 'bg', '#7c5cff')
+      const bg = col(props, 'bg', ACCENT)
       ctx.globalAlpha *= 1 - oe
       const dx = tx - bcx
       const dy = ty - bcy
@@ -1665,17 +1666,17 @@ const defs: ComponentDef[] = [
     defaultDuration: 5,
     props: {
       style: prop.select('Style', 'blobs', ['blobs', 'linear', 'radial']),
-      color1: prop.color('Base color', '#140f2e'),
-      color2: prop.color('Color 2', '#7c5cff'),
-      color3: prop.color('Color 3', '#22d3ee'),
+      color1: prop.color('Base color', '#1f1410'),
+      color2: prop.color('Color 2', '#c2410c'),
+      color3: prop.color('Color 3', '#e9a23b'),
       angle: prop.num('Angle', 135, 0, 360, 1, 'Degrees (linear)'),
       speed: prop.num('Motion speed', 0.15, 0, 2, 0.01)
     },
     render({ ctx, W, H, t, duration, props }) {
       ctx.globalAlpha *= win(t, 0, 0.4) * (1 - win(t, duration - 0.4, 0.4))
-      const c1 = col(props, 'color1', '#140f2e')
-      const c2 = col(props, 'color2', '#7c5cff')
-      const c3 = col(props, 'color3', '#22d3ee')
+      const c1 = col(props, 'color1', '#1f1410')
+      const c2 = col(props, 'color2', '#c2410c')
+      const c3 = col(props, 'color3', '#e9a23b')
       const T = t * num(props, 'speed', 0.15) * Math.PI * 2
       const style = str(props, 'style') || 'blobs'
       if (style === 'linear') {
@@ -1827,7 +1828,7 @@ const defs: ComponentDef[] = [
     props: {
       mode: prop.select('Mode', 'burst', ['burst', 'rain']),
       count: prop.num('Pieces', 140, 10, 500, 1),
-      colors: prop.list('Colors', ['#7c5cff', '#22d3ee', '#ffe14d', '#ff4d8d', '#34d399']),
+      colors: prop.list('Colors', ['#e5531a', '#ffd43b', '#2f9e8f', '#f06595', '#4c9be8']),
       x: prop.num('Burst x', 0.5, 0, 1, 0.01, 'Burst origin, 0..1 of width'),
       y: prop.num('Burst y', 0.62, 0, 1, 0.01, 'Burst origin, 0..1 of height'),
       gravity: prop.num('Gravity', 1, 0.1, 3, 0.05),
@@ -1836,7 +1837,7 @@ const defs: ComponentDef[] = [
     render({ ctx, W, H, t, duration, props }) {
       const u = unit(W, H)
       const colors = list(props, 'colors')
-      const palette = colors.length ? colors : ['#7c5cff', '#ffe14d']
+      const palette = colors.length ? colors : [ACCENT, '#ffe14d']
       const count = clamp(Math.round(num(props, 'count', 140)), 1, 800)
       const gravity = num(props, 'gravity', 1)
       const seed = Math.round(num(props, 'seed', 7))
@@ -1898,7 +1899,7 @@ const defs: ComponentDef[] = [
       position: prop.select('Position', 'top-right', POSITIONS),
       size: prop.num('Size', 84, 30, 300, 1, 'px at 1080p'),
       color: prop.color('Text color', '#ffffff'),
-      accent: prop.color('Accent', '#7c5cff'),
+      accent: prop.color('Accent', ACCENT),
       bg: prop.bool('Pill background', true)
     },
     render({ ctx, W, H, t, duration, props }) {
@@ -1924,7 +1925,7 @@ const defs: ComponentDef[] = [
       const h = fs + padY * 2 + labelH + fs * 0.12
       const { x, y } = place(str(props, 'position') || 'top-right', W, H, w, h, 60 * u)
       const s = 0.9 + 0.1 * ie
-      const accent = col(props, 'accent', '#7c5cff')
+      const accent = col(props, 'accent', ACCENT)
       ctx.globalAlpha *= ie * (1 - oe)
       ctx.translate(x + w / 2, y + h / 2)
       ctx.scale(s, s)
@@ -2004,36 +2005,4 @@ export function componentCatalog(): string {
     return `${d.name} [${d.category}, ${d.defaultDuration}s] ${d.description}\n${props.join('\n')}`
   })
   return `Components draw on the whole canvas. The clip's x/y (default 0.5) shift the graphic and scale resizes it; props below place things inside the frame. Colors are hex.\n${blocks.join('\n')}`
-}
-
-const ICONS: Record<string, string> = {
-  'title-card': '🎬',
-  'lower-third': '🪪',
-  'chapter-title': '📖',
-  'kinetic-text': '✨',
-  quote: '💬',
-  subscribe: '🔔',
-  'social-handle': '📱',
-  'cta-banner': '👉',
-  'progress-bar': '⏳',
-  countdown: '⏲️',
-  counter: '🔢',
-  'bar-chart': '📊',
-  'bullet-list': '✅',
-  callout: '📌',
-  'highlight-box': '🟨',
-  spotlight: '🔦',
-  emoji: '😀',
-  'speech-bubble': '🗯️',
-  'news-ticker': '📰',
-  'gradient-bg': '🌈',
-  vignette: '🌑',
-  letterbox: '🎞️',
-  'film-grain': '📽️',
-  confetti: '🎉',
-  'timer-clock': '⏱️'
-}
-
-export function componentIcon(name: string): string {
-  return ICONS[name] ?? '🧩'
 }

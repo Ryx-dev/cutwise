@@ -269,6 +269,7 @@ export interface ExportSettings {
   fps: number
   duration: number
   crf: number // 14 (high) .. 30 (small)
+  replace?: boolean // overwrite outPath when it exists
   range?: Range | null
 }
 

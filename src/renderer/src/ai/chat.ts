@@ -1,7 +1,7 @@
 // Chat transcript state for the AI side panel, fed by agent events from the main process.
 import type { AgentEvent, Settings } from '../../../shared/types.ts'
 import { projectDuration } from '../../../shared/ops.ts'
-import { projectState, slice, timeState, uiState } from '../store.ts'
+import { errText, projectState, slice, timeState, uiState } from '../store.ts'
 
 export type ChatItem =
   | { kind: 'user'; text: string }
@@ -19,6 +19,8 @@ export interface ChatState {
 }
 
 export const chatState = slice<ChatState>({ items: [], busy: false, status: '', costUsd: 0 })
+/** The message being written; kept here so it survives closing the panel. `pasting` counts pasted files still being imported. */
+export const draftState = slice({ text: '', pasting: 0 })
 
 const STATUS_TEXT: Record<string, string> = { starting: 'Starting agent…', ready: 'Connected', busy: 'Working…', idle: '', error: 'Error', stopped: '' }
 
@@ -49,12 +51,14 @@ function apply(e: AgentEvent): void {
         const next: ChatItem = { kind: 'tool', id: e.id, name: e.name || prev?.name || 'tool', status: e.status, input: e.input ?? prev?.input, output: e.output ?? prev?.output, image: e.image ?? prev?.image }
         if (i >= 0) items[i] = next
         else items.push(next)
-        return { ...s, items, status: e.status === 'running' ? `Using ${next.name}…` : s.status }
+        return { ...s, items, status: 'Working…' }
       }
       case 'permission':
         items.push({ kind: 'permission', requestId: e.requestId, title: e.title, options: e.options })
         return { ...s, items, status: 'Waiting for your approval' }
       case 'error':
+        // starting the agent is retried whenever the panel opens; do not repeat what is already there
+        if (last?.kind === 'error' && last.text === e.message) return s
         items.push({ kind: 'error', text: e.message })
         return { ...s, items }
       case 'turn_end':
@@ -96,9 +100,14 @@ export async function sendChat(text: string): Promise<void> {
   try {
     await window.api.agentSend(`${editorContext()}\n${msg}`)
   } catch (e) {
-    apply({ kind: 'error', message: e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e) })
+    apply({ kind: 'error', message: errText(e) })
   } finally {
-    chatState.set((s) => ({ ...s, busy: false, status: s.status === 'Sending…' ? '' : s.status }))
+    // the turn is over: a tool or question it left open will not get an answer any more
+    const close = (x: ChatItem): ChatItem => {
+      if (x.kind === 'tool' && x.status === 'running') return { ...x, status: 'error', output: x.output ?? 'Stopped before it finished.' }
+      return x.kind === 'permission' && x.answer === undefined ? { ...x, answer: 'No answer' } : x
+    }
+    chatState.set((s) => ({ ...s, busy: false, status: s.status === 'Sending…' ? '' : s.status, items: s.items.map(close) }))
   }
 }
 

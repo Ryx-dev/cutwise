@@ -1,68 +1,38 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
-import {
-  Blend,
-  Captions,
-  Film,
-  Image,
-  ImagePlus,
-  Link,
-  LoaderCircle,
-  Music,
-  Rabbit,
-  Search,
-  Shapes,
-  Snowflake,
-  Sparkles,
-  Turtle,
-  Type,
-  Upload,
-  Vibrate,
-  Video,
-  WandSparkles,
-  ZoomIn,
-  type LucideIcon
-} from 'lucide-react'
-import type { AnimationType, Asset, CaptionMode, Filters, ShapeKind, TextStyle } from '../../../shared/types.ts'
+// Library: media, text, templates, shapes, captions, transitions and effects to put on the timeline.
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { Blend, Captions, Film, Image, LayoutTemplate, Link, LoaderCircle, Music, Plus, Search, Shapes, SquarePlay, Type, type LucideIcon } from 'lucide-react'
+import type { AnimationType, Asset, CaptionMode, Clip, Filters, ShapeKind, TextStyle } from '../../../shared/types.ts'
 import { CAPTION_PRESETS, LOOKS, TEXT_PRESETS, TRANSITION_TYPES, defaultTextStyle } from '../../../shared/defaults.ts'
-import { mediaUrl } from '../../../shared/api.ts'
 import * as ops from '../../../shared/ops.ts'
-import { COMPONENTS, componentIcon } from '../engine/components.ts'
-import { addAssetToTimeline, addComponentClip, addShapeClip, addTextClip, applyAnimation, applyLook, importDialog, importSources } from '../actions.ts'
-import { commit, mediaCache, projectState, setUi, timeState, toast, uiState, type MediaInfo, type UiState } from '../store.ts'
+import { COMPONENTS } from '../engine/components.ts'
+import { filterString } from '../engine/render.ts'
+import { addCaptions } from '../ai/tool-exec.ts'
+import { addAssetToTimeline, addComponentClip, addShapeClip, addTextClip, applyAnimation, applyLook, editable, importDialog, importSources } from '../actions.ts'
+import { attempt, commit, mediaCache, projectState, selectedClips, setUi, timeState, toast, uiState, type MediaInfo, type UiState } from '../store.ts'
+import { IconButton, Slider, Tabs, Transition, openMenu } from './common.tsx'
+import { lookOf, pretty } from './Inspector.tsx'
 import './left-panel.css'
 
 type Tab = UiState['leftTab']
 
-const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
-  { id: 'media', label: 'Media', icon: Film },
-  { id: 'text', label: 'Text', icon: Type },
-  { id: 'elements', label: 'Elements', icon: Sparkles },
-  { id: 'shapes', label: 'Shapes', icon: Shapes },
-  { id: 'captions', label: 'Captions', icon: Captions },
-  { id: 'transitions', label: 'Transition', icon: Blend },
-  { id: 'effects', label: 'Effects', icon: WandSparkles }
+const TABS: { id: Tab; label: string; icon: LucideIcon; Body: () => ReactNode }[] = [
+  { id: 'media', label: 'Media', icon: SquarePlay, Body: MediaTab },
+  { id: 'text', label: 'Text', icon: Type, Body: TextTab },
+  { id: 'elements', label: 'Elements', icon: LayoutTemplate, Body: ElementsTab },
+  { id: 'shapes', label: 'Shapes', icon: Shapes, Body: ShapesTab },
+  { id: 'captions', label: 'Captions', icon: Captions, Body: CaptionsTab },
+  { id: 'transitions', label: 'Transitions', icon: Transition, Body: TransitionsTab },
+  { id: 'effects', label: 'Effects', icon: Blend, Body: EffectsTab }
 ]
 
 export default function LeftPanel(): ReactNode {
-  const tab = uiState.use().leftTab
+  const tab = uiState.use((u) => u.leftTab)
+  const { label, Body } = TABS.find((t) => t.id === tab)!
   return (
-    <aside className="panel left-panel">
-      <nav className="lp-rail" aria-label="Library">
-        {TABS.map(({ id, label, icon: Icon }) => (
-          <button key={id} className={`lp-tab${tab === id ? ' active' : ''}`} onClick={() => setUi({ leftTab: id })} aria-pressed={tab === id} title={label}>
-            <Icon size={18} />
-            <span>{label}</span>
-          </button>
-        ))}
-      </nav>
-      <div className="lp-content">
-        {tab === 'media' && <MediaTab />}
-        {tab === 'text' && <TextTab />}
-        {tab === 'elements' && <ElementsTab />}
-        {tab === 'shapes' && <ShapesTab />}
-        {tab === 'captions' && <CaptionsTab />}
-        {tab === 'transitions' && <TransitionsTab />}
-        {tab === 'effects' && <EffectsTab />}
+    <aside className="panel lp" aria-label="Library">
+      <Tabs vertical className="lp-rail" label="Library" panel="lp-panel" tabs={TABS} value={tab} onChange={(leftTab) => setUi({ leftTab })} />
+      <div key={tab} id="lp-panel" role="tabpanel" aria-label={label} className="lp-panel">
+        <Body />
       </div>
     </aside>
   )
@@ -71,34 +41,42 @@ export default function LeftPanel(): ReactNode {
 // ---------- helpers ----------
 
 const fmtDur = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
-const pretty = (id: string): string => (id === 'bw' ? 'B&W' : id === 'dip-black' ? 'Dip to black' : id.charAt(0).toUpperCase() + id.slice(1).replace(/-/g, ' '))
 
-function safe(fn: () => void): void {
-  try {
-    fn()
-  } catch (e) {
-    toast((e as Error).message, 'error')
-  }
+/** Part of the first selected clip; renders again when it changes. */
+function useSelected<R>(pick: (c: Clip | undefined) => R): R {
+  const id = uiState.use((u) => u.selection[0])
+  return projectState.use((p) => pick(p.clips.find((c) => c.id === id)))
 }
 
-function withSelection(fn: (ids: string[]) => void): void {
-  const ids = uiState.get().selection
-  if (!ids.length) return toast('Select a clip first')
-  safe(() => fn(ids))
-}
-
-function Head({ title, children }: { title: string; children?: ReactNode }): ReactNode {
+function TargetNote({ children }: { children?: ReactNode }): ReactNode {
+  const sel = uiState.use((u) => u.selection)
+  const n = projectState.use((p) => p.clips.filter((c) => sel.includes(c.id) && hasPicture(c)).length)
   return (
-    <div className="lp-head">
-      <h2>{title}</h2>
-      {children}
-    </div>
+    <p className="lp-note">
+      {n === 0 ? `Select a clip${sel.length ? ' with a picture' : ''} in the timeline first.` : n === 1 ? 'Applies to the selected clip.' : `Applies to ${n} selected clips.`} {children}
+    </p>
   )
 }
 
-function SelectionTag(): ReactNode {
-  const n = uiState.use().selection.length
-  return <span className="tag">{n ? `${n} selected` : 'No selection'}</span>
+/** A still of a video or image; `at` picks the moment of a video (0..1). */
+function Poster({ asset, info, at = 0, style, className = '' }: { asset: Asset; info: MediaInfo; at?: number; style?: CSSProperties; className?: string }): ReactNode {
+  const n = asset.kind === 'video' ? (info.filmCount ?? 1) : 1
+  const i = Math.min(n - 1, Math.floor(at * n))
+  // a video's stills come as one strip, so show only the i-th part of it
+  const view = { objectViewBox: `inset(0 ${(100 * (n - 1 - i)) / n}% 0 ${(100 * i) / n}%)` } as CSSProperties
+  return <img className={`lp-poster ${className}`} src={info.thumb} alt="" loading="lazy" decoding="async" draggable={false} style={{ ...view, ...style }} />
+}
+
+/** Up to two pictures of the project, the selected clip's first, to show looks and transitions on the user's own footage. */
+function usePictures(): { asset: Asset; info: MediaInfo }[] {
+  const selected = useSelected((c) => c?.assetId)
+  const assets = projectState.use((p) => p.assets)
+  const media = mediaCache.use()
+  return [...assets]
+    .sort((a, b) => Number(b.id === selected) - Number(a.id === selected))
+    .filter((a) => a.kind !== 'audio' && media[a.id]?.thumb)
+    .slice(0, 2)
+    .map((asset) => ({ asset, info: media[asset.id] }))
 }
 
 /** CSS approximation of a TextStyle for preview tiles; sizes scale with the font. */
@@ -122,37 +100,10 @@ function textCss(s: TextStyle, scale: number): CSSProperties {
   }
 }
 
-function ContextMenu({ x, y, onClose, children }: { x: number; y: number; onClose: () => void; children: ReactNode }): ReactNode {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => ref.current?.querySelector('button')?.focus(), [])
-  useEffect(() => {
-    const down = (e: MouseEvent): void => {
-      if (!ref.current?.contains(e.target as Node)) onClose()
-    }
-    const key = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('mousedown', down)
-    window.addEventListener('keydown', key)
-    window.addEventListener('blur', onClose)
-    window.addEventListener('resize', onClose)
-    return () => {
-      window.removeEventListener('mousedown', down)
-      window.removeEventListener('keydown', key)
-      window.removeEventListener('blur', onClose)
-      window.removeEventListener('resize', onClose)
-    }
-  }, [onClose])
-  return (
-    <div ref={ref} className="context-menu" role="menu" style={{ left: Math.min(x, window.innerWidth - 200), top: Math.min(y, window.innerHeight - 150) }}>
-      {children}
-    </div>
-  )
-}
-
 // ---------- media ----------
 
-function waveBars(wave: number[] | undefined, n = 24): number[] | null {
+/** Waveform peaks as one path of vertical strokes on an n × 2 grid. */
+function wavePath(wave: number[] | undefined, n = 32): string | null {
   if (!wave?.length) return null
   const out: number[] = []
   const step = wave.length / n
@@ -164,187 +115,118 @@ function waveBars(wave: number[] | undefined, n = 24): number[] | null {
     out.push(m)
   }
   const peak = Math.max(...out, 0.001)
-  return out.map((v) => v / peak)
+  return out.map((v, i) => `M${i + 0.5} ${1 - Math.max(0.06, v / peak)}V${1 + Math.max(0.06, v / peak)}`).join('')
 }
 
-function AssetTile({ asset: a, info, used, busy, onMenu }: { asset: Asset; info?: MediaInfo; used: boolean; busy?: string; onMenu: (x: number, y: number) => void }): ReactNode {
-  const bars = useMemo(() => (a.kind === 'audio' ? waveBars(info?.waveform) : null), [a.kind, info?.waveform])
-  const KindIcon = a.kind === 'video' ? Video : a.kind === 'audio' ? Music : Image
-  let style: CSSProperties | undefined
-  if (a.kind === 'video' && info?.filmstrip) style = { backgroundImage: `url("${info.filmstrip}")`, backgroundSize: `${(info.filmCount ?? 1) * 100}% 100%`, backgroundPosition: '0 0' }
-  if (a.kind === 'image') style = { backgroundImage: `url("${info?.thumb ?? mediaUrl(a.path)}")` }
-  const add = (): void => safe(() => addAssetToTimeline(a.id))
+const KIND_ICON: Record<Asset['kind'], LucideIcon> = { video: Film, audio: Music, image: Image }
+
+const AssetTile = memo(function AssetTile({ asset: a }: { asset: Asset }): ReactNode {
+  const info = mediaCache.use((m) => m[a.id])
+  const used = projectState.use((p) => p.clips.some((c) => c.assetId === a.id))
+  const busy = uiState.use((u) => u.busy[a.id])
+  const wave = useMemo(() => (a.kind === 'audio' ? wavePath(info?.waveform) : null), [a.kind, info?.waveform])
+  const KindIcon = KIND_ICON[a.kind]
+  const add = (): void => attempt(() => addAssetToTimeline(a.id))
+  const onMenu = (e: MouseEvent): void =>
+    openMenu(e, [
+      { label: 'Add to the end', run: add },
+      { label: 'Add at playhead', run: () => addAssetToTimeline(a.id, { start: timeState.get().t }) },
+      { label: 'Show in folder', run: () => window.api.showItemInFolder(a.path) },
+      'sep',
+      { label: 'Remove from project', danger: true, disabled: used, title: used ? 'Delete its clips from the timeline first' : undefined, run: () => commit((p) => void (p.assets = p.assets.filter((x) => x.id !== a.id))) }
+    ])
   return (
     <div
       className="lp-asset"
-      role="button"
-      tabIndex={0}
       draggable
-      title={`${a.path}\nDouble-click to add to the timeline`}
-      aria-label={`${a.name}, ${a.kind}`}
       onDragStart={(e) => {
         e.dataTransfer.setData('application/x-cutwise-asset', a.id)
         e.dataTransfer.effectAllowed = 'copy'
       }}
-      onDoubleClick={add}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') add()
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault()
-        onMenu(e.clientX, e.clientY)
-      }}
+      onContextMenu={onMenu}
     >
-      <div className={`lp-thumb${a.kind === 'audio' ? ' audio' : ''}`} style={style}>
-        {bars ? (
-          <div className="lp-wave">
-            {bars.map((v, i) => (
-              <i key={i} style={{ height: `${Math.max(6, v * 100)}%` }} />
-            ))}
-          </div>
-        ) : (
-          !style && <KindIcon size={22} />
-        )}
-        <span className="lp-kind">
-          <KindIcon size={11} />
+      <button
+        type="button"
+        className="tile"
+        title={a.path}
+        aria-label={`Add ${a.name} to the timeline`}
+        onDoubleClick={add}
+        // a press on Enter has no click count; a single mouse click only focuses the tile
+        onClick={(e) => e.detail === 0 && add()}
+      >
+        <span className={`face ${a.kind}`}>
+          {a.kind !== 'audio' && info?.thumb ? (
+            <Poster asset={a} info={info} />
+          ) : wave ? (
+            <svg className="lp-wave" viewBox="0 0 32 2" preserveAspectRatio="none" aria-hidden>
+              <path d={wave} />
+            </svg>
+          ) : (
+            <KindIcon size={20} />
+          )}
+          {used && <span className="lp-tag">Added</span>}
+          {a.kind !== 'image' && <span className="lp-tag time num">{fmtDur(a.duration)}</span>}
+          {busy && (
+            <span className="lp-busy">
+              <LoaderCircle size={16} className="spin" />
+              {busy}
+            </span>
+          )}
         </span>
-        {a.kind !== 'image' && <span className="lp-dur">{fmtDur(a.duration)}</span>}
-        {!used && <span className="lp-unused" title="Not used in the timeline" />}
-        {busy && (
-          <span className="lp-busy">
-            <LoaderCircle size={14} className="lp-spin" />
-            {busy}
-          </span>
-        )}
-      </div>
-      <div className="lp-name">{a.name}</div>
+        <span className="name">{a.name}</span>
+      </button>
+      <button type="button" className="lp-add" title="Add to the end of the timeline" aria-hidden tabIndex={-1} onClick={add}>
+        <Plus size={16} />
+      </button>
     </div>
   )
-}
+})
 
 function MediaTab(): ReactNode {
-  const project = projectState.use()
-  const media = mediaCache.use()
-  const busy = uiState.use().busy
+  const assets = projectState.use((p) => p.assets)
+  const importing = uiState.use((u) => 'import' in u.busy)
+  const [link, setLink] = useState<string | null>(null) // null: the field is closed
   const [dropping, setDropping] = useState(false)
-  const [url, setUrl] = useState('')
-  const [importing, setImporting] = useState(false)
-  const [menu, setMenu] = useState<{ x: number; y: number; asset: Asset } | null>(null)
-  const used = useMemo(() => new Set(project.clips.map((c) => c.assetId)), [project.clips])
-
-  const run = async (work: () => Promise<unknown>): Promise<void> => {
-    setImporting(true)
-    try {
-      await work()
-    } catch (e) {
-      toast(`Import failed: ${(e as Error).message}`, 'error')
-    } finally {
-      setImporting(false)
-    }
-  }
-  const hasFiles = (e: DragEvent): boolean => e.dataTransfer.types.includes('Files')
-  const onDrop = (e: DragEvent): void => {
-    if (!hasFiles(e)) return
-    e.preventDefault()
-    setDropping(false)
-    const paths = [...e.dataTransfer.files].map((f) => window.api.getPathForFile(f)).filter(Boolean)
-    if (paths.length) void run(() => importSources(paths))
-  }
-  const importUrl = (): void => {
-    const u = url.trim()
-    if (!/^https?:\/\/\S+$/i.test(u)) return toast('Enter an http(s) URL', 'error')
-    setUrl('')
-    void run(() => importSources([u]))
-  }
-  const closeMenu = useCallback(() => setMenu(null), [])
-  const act = (fn: () => void): void => {
-    setMenu(null)
-    safe(fn)
-  }
-
   return (
     <div
-      className={`lp-tabbody${dropping ? ' lp-drop' : ''}`}
-      onDragOver={(e) => {
-        if (!hasFiles(e)) return
-        e.preventDefault()
-        e.dataTransfer.dropEffect = 'copy'
-        setDropping(true)
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false)
-      }}
-      onDrop={onDrop}
+      className={dropping ? 'lp-media dropping' : 'lp-media'}
+      // the app window imports what is dropped; this only shows that it will
+      onDragOver={(e) => e.dataTransfer.types.includes('Files') && setDropping(true)}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)}
+      onDrop={() => setDropping(false)}
     >
-      <Head title="Media">
-        <button className="btn primary small" onClick={() => void run(importDialog)} disabled={importing}>
-          {importing ? <LoaderCircle size={14} className="lp-spin" /> : <Upload size={14} />}
-          Import
-        </button>
-      </Head>
-      <div className="lp-body">
-        <form
-          className="row"
-          onSubmit={(e) => {
-            e.preventDefault()
-            importUrl()
-          }}
-        >
-          <div className="lp-search grow">
-            <Link size={13} />
-            <input className="input" placeholder="Import from URL…" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Media URL" />
-          </div>
-          <button className="btn small" type="submit" disabled={!url.trim() || importing}>
-            Add
+      <div className="lp-top">
+        <div className="row">
+          <button type="button" className="btn grow" onClick={() => attempt(importDialog)} disabled={importing}>
+            {importing ? <LoaderCircle size={16} className="spin" /> : <Plus size={16} />}
+            {importing ? 'Importing…' : 'Import'}
           </button>
-        </form>
-        {project.assets.length === 0 ? (
-          <div className="lp-empty">
-            <ImagePlus size={28} />
-            <p>
-              Drop video, audio or images here, or use <b>Import</b>.
-            </p>
-            <p className="muted small">Tip: ask the AI chat to import media from a file path or URL.</p>
-          </div>
-        ) : (
-          <>
-            <p className="lp-hint">Drag to the timeline or double-click to append. Right-click for more.</p>
-            <div className="lp-assets">
-              {project.assets.map((a) => (
-                <AssetTile key={a.id} asset={a} info={media[a.id]} used={used.has(a.id)} busy={busy[a.id]} onMenu={(x, y) => setMenu({ x, y, asset: a })} />
-              ))}
-            </div>
-          </>
+          <IconButton icon={Link} label="Import from a link" aria-pressed={link !== null} onClick={() => setLink(link === null ? '' : null)} />
+        </div>
+        {link !== null && (
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault()
+              setLink(null)
+              attempt(() => importSources([link.trim()]))
+            }}
+          >
+            <input className="input grow" type="url" name="media-link" required autoFocus autoComplete="off" pattern="https?://.+" title="A link that starts with http:// or https://" placeholder="https://…" aria-label="Link to a media file" value={link} onChange={(e) => setLink(e.target.value)} />
+            <button className="btn" type="submit" disabled={importing}>
+              Add
+            </button>
+          </form>
         )}
       </div>
-      {menu && (
-        <ContextMenu x={menu.x} y={menu.y} onClose={closeMenu}>
-          <button role="menuitem" onClick={() => act(() => addAssetToTimeline(menu.asset.id))}>
-            Add to timeline
-          </button>
-          <button role="menuitem" onClick={() => act(() => addAssetToTimeline(menu.asset.id, { start: timeState.get().t }))}>
-            Add at playhead
-          </button>
-          <button role="menuitem" onClick={() => act(() => window.api.showItemInFolder(menu.asset.path))}>
-            Show in folder
-          </button>
-          <hr />
-          <button
-            role="menuitem"
-            className="danger"
-            disabled={used.has(menu.asset.id)}
-            title={used.has(menu.asset.id) ? 'Used in the timeline' : undefined}
-            onClick={() =>
-              act(() =>
-                commit((p) => {
-                  p.assets = p.assets.filter((x) => x.id !== menu.asset.id)
-                })
-              )
-            }
-          >
-            Remove from project
-          </button>
-        </ContextMenu>
+      {assets.length ? (
+        <div className="lp-grid">
+          {assets.map((a) => (
+            <AssetTile key={a.id} asset={a} />
+          ))}
+        </div>
+      ) : (
+        <p className="lp-dropzone">Drop video, audio or images here</p>
       )}
     </div>
   )
@@ -354,22 +236,18 @@ function MediaTab(): ReactNode {
 
 function TextTab(): ReactNode {
   return (
-    <>
-      <Head title="Text" />
-      <div className="lp-body">
-        <p className="lp-hint">Click a style to add it at the playhead. Edit words, font and color in the inspector.</p>
-        <div className="lp-text-grid">
-          {Object.entries(TEXT_PRESETS).map(([id, p]) => (
-            <button key={id} className="lp-text-tile" onClick={() => safe(() => addTextClip(id))} title={`Add ${p.label} text`}>
-              <span className="lp-sample" style={textCss(defaultTextStyle(p.style), 0.22)}>
-                {p.text}
-              </span>
-              <span className="lp-tile-label">{p.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </>
+    <div className="lp-grid">
+      {Object.entries(TEXT_PRESETS).map(([id, p]) => (
+        <button key={id} type="button" className="tile" onClick={() => attempt(() => addTextClip(id))} title={`Add ${p.label.toLowerCase()} text at the playhead`}>
+          <span className="face">
+            <span className="lp-sample" style={textCss(defaultTextStyle(p.style), 0.22)}>
+              {p.text}
+            </span>
+          </span>
+          <span className="name">{p.label}</span>
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -381,6 +259,111 @@ const rank = (c: string): number => {
   return i < 0 ? 99 : i
 }
 
+// templates are drawn for a 1280×720 frame and shown on 240×150 tiles
+const FRAME_W = 1280
+const FRAME_H = 720
+const TILE_W = 240
+const TILE_H = 150
+
+function drawTemplate(ctx: CanvasRenderingContext2D, name: string, t: number): void {
+  const def = COMPONENTS[name]
+  def.render({ ctx, W: FRAME_W, H: FRAME_H, t, duration: def.defaultDuration, progress: t / def.defaultDuration, props: {}, projectTime: t, projectDuration: def.defaultDuration })
+}
+const stillAt = (name: string): number => COMPONENTS[name].defaultDuration * 0.6
+
+const views = new Map<string, { x: number; y: number; w: number }>()
+/** The part of the frame a template draws on, widened to the shape of a tile. */
+function viewOf(name: string): { x: number; y: number; w: number } {
+  let view = views.get(name)
+  if (view) return view
+  const w = FRAME_W / 4
+  const h = FRAME_H / 4
+  const cv = document.createElement('canvas')
+  cv.width = w
+  cv.height = h
+  const ctx = cv.getContext('2d', { willReadFrequently: true })!
+  ctx.scale(0.25, 0.25)
+  drawTemplate(ctx, name, stillAt(name))
+  const px = ctx.getImageData(0, 0, w, h).data
+  let [x0, y0, x1, y1] = [w, h, 0, 0]
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      if (px[(y * w + x) * 4 + 3] > 40) {
+        x0 = Math.min(x0, x)
+        x1 = Math.max(x1, x + 1)
+        y0 = Math.min(y0, y)
+        y1 = Math.max(y1, y + 1)
+      }
+  const ratio = TILE_W / TILE_H
+  const full = FRAME_H * ratio // widest view that still fills the tile
+  const width = x1 > x0 ? Math.min(full, Math.max(x1 - x0, (y1 - y0) * ratio) * 4 * 1.2) : full
+  const fit = (center: number, size: number, max: number): number => Math.max(0, Math.min(max - size, center - size / 2))
+  view = { x: fit((x0 + x1) * 2, width, FRAME_W), y: fit((y0 + y1) * 2, width / ratio, FRAME_H), w: width }
+  views.set(name, view)
+  return view
+}
+
+const templateFonts = (): Promise<unknown> => Promise.all(['400 1em "Bebas Neue"', ...[400, 600, 800, 900].map((w) => `${w} 1em Montserrat`)].map((f) => document.fonts.load(f)))
+
+const TemplateTile = memo(function TemplateTile({ name }: { name: string }): ReactNode {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const raf = useRef(0)
+  const def = COMPONENTS[name]
+  const draw = (t: number): void => {
+    const ctx = ref.current?.getContext('2d')
+    if (!ctx) return
+    const view = viewOf(name)
+    const k = TILE_W / view.w
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, TILE_W, TILE_H)
+    ctx.setTransform(k, 0, 0, k, -view.x * k, -view.y * k)
+    ctx.save()
+    drawTemplate(ctx, name, t)
+    ctx.restore()
+  }
+  useEffect(() => {
+    let live = true
+    void templateFonts().then(() => live && draw(stillAt(name)))
+    return () => {
+      live = false
+      cancelAnimationFrame(raf.current)
+    }
+  }, [])
+  const play = (): void => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const t0 = performance.now()
+    const tick = (): void => {
+      draw(((performance.now() - t0) / 1000) % def.defaultDuration)
+      raf.current = requestAnimationFrame(tick)
+    }
+    raf.current = requestAnimationFrame(tick)
+  }
+  const stop = (): void => {
+    cancelAnimationFrame(raf.current)
+    draw(stillAt(name))
+  }
+  return (
+    <button
+      type="button"
+      className="tile"
+      draggable
+      title={def.description}
+      onDragStart={(e) => {
+        e.dataTransfer.setData('application/x-cutwise-component', name)
+        e.dataTransfer.effectAllowed = 'copy'
+      }}
+      onPointerEnter={play}
+      onPointerLeave={stop}
+      onClick={() => attempt(() => addComponentClip(name))}
+    >
+      <span className="face lp-template">
+        <canvas ref={ref} width={TILE_W} height={TILE_H} aria-hidden />
+      </span>
+      <span className="name">{def.label}</span>
+    </button>
+  )
+})
+
 function ElementsTab(): ReactNode {
   const [q, setQ] = useState('')
   const groups = useMemo(() => {
@@ -388,47 +371,30 @@ function ElementsTab(): ReactNode {
     const map = new Map<string, string[]>()
     for (const name of Object.keys(COMPONENTS)) {
       const def = COMPONENTS[name]
-      if (needle && !`${name} ${def.label} ${def.description}`.toLowerCase().includes(needle)) continue
+      if (needle && !`${name} ${def.label} ${def.description} ${def.category}`.toLowerCase().includes(needle)) continue
       map.set(def.category, [...(map.get(def.category) ?? []), name])
     }
     return [...map.entries()].sort((a, b) => rank(a[0]) - rank(b[0]))
   }, [q])
   return (
     <>
-      <Head title="Elements" />
-      <div className="lp-body">
+      <div className="lp-top">
         <div className="lp-search">
-          <Search size={13} />
-          <input className="input" placeholder="Search elements" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search elements" />
+          <Search size={14} />
+          <input className="input" type="search" name="element-search" autoComplete="off" spellCheck={false} placeholder="Search elements…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search elements" />
         </div>
-        <p className="lp-hint">Animated templates. Click to add at the playhead; the AI can add and tweak these too.</p>
-        {groups.length === 0 && <div className="empty">No elements match “{q}”.</div>}
-        {groups.map(([category, names]) => (
-          <div key={category} className="col">
-            <div className="section-title">{category}</div>
-            <div className="grid-tiles">
-              {names.map((name) => (
-                <button
-                  key={name}
-                  className="tile lp-comp"
-                  draggable
-                  title={COMPONENTS[name].description}
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData('application/x-cutwise-component', name)
-                    e.dataTransfer.effectAllowed = 'copy'
-                  }}
-                  onClick={() => safe(() => addComponentClip(name))}
-                >
-                  <span className="lp-comp-icon" aria-hidden>
-                    {componentIcon(name)}
-                  </span>
-                  <span>{COMPONENTS[name].label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
       </div>
+      {groups.length === 0 && <p className="empty">No elements match “{q}”.</p>}
+      {groups.map(([category, names]) => (
+        <section key={category} className="lp-group" aria-label={category}>
+          <h3 className="section-title">{category}</h3>
+          <div className="lp-grid">
+            {names.map((name) => (
+              <TemplateTile key={name} name={name} />
+            ))}
+          </div>
+        </section>
+      ))}
     </>
   )
 }
@@ -446,22 +412,18 @@ const SHAPES: { kind: ShapeKind; label: string; svg: ReactNode }[] = [
 
 function ShapesTab(): ReactNode {
   return (
-    <>
-      <Head title="Shapes" />
-      <div className="lp-body">
-        <p className="lp-hint">Click to add at the playhead. Change fill, stroke and size in the inspector.</p>
-        <div className="grid-tiles lp-grid3">
-          {SHAPES.map((s) => (
-            <button key={s.kind} className="tile lp-shape" onClick={() => safe(() => addShapeClip(s.kind))} title={`Add ${s.label.toLowerCase()}`}>
-              <svg viewBox="0 0 48 48" aria-hidden>
-                {s.svg}
-              </svg>
-              <span>{s.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </>
+    <div className="lp-grid three">
+      {SHAPES.map((s) => (
+        <button key={s.kind} type="button" className="tile" onClick={() => attempt(() => addShapeClip(s.kind))} title={`Add ${s.label.toLowerCase()} at the playhead`}>
+          <span className="face square">
+            <svg className="lp-shape" viewBox="0 0 48 48" aria-hidden>
+              {s.svg}
+            </svg>
+          </span>
+          <span className="name">{s.label}</span>
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -483,50 +445,50 @@ function CaptionSample({ id }: { id: string }): ReactNode {
 }
 
 function CaptionsTab(): ReactNode {
-  const project = projectState.use()
   const [preset, setPreset] = useState('bold')
   const [mode, setMode] = useState<CaptionMode>(CAPTION_PRESETS.bold.mode)
-  const speech = useMemo(
-    () => project.clips.some((c) => (c.type === 'video' || c.type === 'audio') && !c.muted && project.assets.find((a) => a.id === c.assetId)?.hasAudio),
-    [project]
-  )
-  const pick = (id: string): void => {
-    setPreset(id)
-    setMode(CAPTION_PRESETS[id].mode)
-  }
+  const speech = projectState.use((p) => p.clips.some((c) => (c.type === 'video' || c.type === 'audio') && !c.muted && p.assets.find((a) => a.id === c.assetId)?.hasAudio))
+  const listening = uiState.use((u) => Object.keys(u.busy).some((id) => id !== 'import'))
+  const generate = (): void =>
+    attempt(async () => {
+      await addCaptions({ preset, mode })
+      toast('Captions added')
+    })
   return (
-    <>
-      <Head title="Captions" />
-      <div className="lp-body">
-        <p className="lp-hint">Transcribes speech locally with Whisper, then adds styled captions synced to every word. Run it after cutting.</p>
-        <div className="lp-text-grid">
-          {Object.entries(CAPTION_PRESETS).map(([id, p]) => (
-            <button key={id} className={`lp-cap-tile${preset === id ? ' active' : ''}`} onClick={() => pick(id)} aria-pressed={preset === id}>
+    <div className="lp-stack">
+      <div className="lp-grid">
+        {Object.entries(CAPTION_PRESETS).map(([id, p]) => (
+          <button
+            key={id}
+            type="button"
+            className="tile"
+            aria-pressed={preset === id}
+            onClick={() => {
+              setPreset(id)
+              setMode(p.mode)
+            }}
+          >
+            <span className="face">
               <CaptionSample id={id} />
-              <span className="lp-tile-label">{p.label}</span>
-            </button>
-          ))}
-        </div>
-        <div className="field">
-          <label htmlFor="lp-cap-mode">Mode</label>
-          <select id="lp-cap-mode" className="select" value={mode} onChange={(e) => setMode(e.target.value as CaptionMode)}>
-            <option value="karaoke">Karaoke (highlight word)</option>
-            <option value="phrase">Phrase</option>
-            <option value="word">One word at a time</option>
-          </select>
-        </div>
-        <button
-          className="btn primary"
-          disabled={!speech}
-          title={speech ? undefined : 'Add a clip with speech first'}
-          onClick={() => window.dispatchEvent(new CustomEvent('cutwise:captions', { detail: { preset, mode } }))}
-        >
-          <Captions size={15} />
-          Generate captions
-        </button>
-        <p className="lp-hint">The first run downloads a ~150 MB speech model. Audio never leaves this computer.</p>
+            </span>
+            <span className="name">{p.label}</span>
+          </button>
+        ))}
       </div>
-    </>
+      <div className="field stacked">
+        <label htmlFor="lp-cap-mode">Words on screen</label>
+        <select id="lp-cap-mode" className="select" value={mode} onChange={(e) => setMode(e.target.value as CaptionMode)}>
+          <option value="karaoke">Phrase, spoken word highlighted</option>
+          <option value="phrase">Phrase</option>
+          <option value="word">One word at a time</option>
+        </select>
+      </div>
+      <button type="button" className="btn primary" disabled={!speech || listening} onClick={generate}>
+        {listening && <LoaderCircle size={16} className="spin" />}
+        {listening ? 'Listening…' : 'Generate captions'}
+      </button>
+      <p className="lp-note">{speech ? 'Speech is recognized on this computer. The first run downloads a 150 MB model.' : 'Add a clip with speech to the timeline first.'}</p>
+    </div>
   )
 }
 
@@ -535,66 +497,53 @@ function CaptionsTab(): ReactNode {
 function TransitionsTab(): ReactNode {
   const [side, setSide] = useState<'in' | 'out'>('in')
   const [dur, setDur] = useState(0.5)
-  const apply = (type: AnimationType | null): void => safe(() => applyAnimation(uiState.get().selection, type, side, dur))
+  const current = useSelected((c) => c && ((side === 'in' ? c.animIn : c.animOut)?.type ?? 'none'))
+  const [a, b = a] = usePictures()
+  const apply = (type: AnimationType | null): void => attempt(() => applyAnimation(uiState.get().selection, type, side, dur))
   return (
-    <>
-      <Head title="Transitions">
-        <div className="lp-seg" role="group" aria-label="Apply to">
-          <button className={side === 'in' ? 'active' : ''} onClick={() => setSide('in')} aria-pressed={side === 'in'}>
+    <div className="lp-stack">
+      <div className="lp-controls">
+        <div className="choice" role="group" aria-label="Where it plays">
+          <button type="button" aria-pressed={side === 'in'} onClick={() => setSide('in')}>
             In
           </button>
-          <button className={side === 'out' ? 'active' : ''} onClick={() => setSide('out')} aria-pressed={side === 'out'}>
+          <button type="button" aria-pressed={side === 'out'} onClick={() => setSide('out')}>
             Out
           </button>
         </div>
-      </Head>
-      <div className="lp-body">
-        <div className="row">
-          <SelectionTag />
-        </div>
-        <p className="lp-hint">
-          Select a clip, then pick an {side === 'in' ? 'entrance' : 'exit'}. On a clip that starts where another ends, the entrance becomes a transition between them.
-        </p>
-        <div className="field">
-          <label htmlFor="lp-tr-dur">Duration</label>
-          <div className="row">
-            <input id="lp-tr-dur" type="range" min={0.2} max={2} step={0.1} value={dur} onChange={(e) => setDur(Number(e.target.value))} />
-            <span className="lp-val mono">{dur.toFixed(1)}s</span>
-          </div>
-        </div>
-        <div className="lp-tr-grid">
-          {TRANSITION_TYPES.map((t) => (
-            <button key={t} className={`lp-tr t-${t}`} onClick={() => apply(t)} title={`Apply ${pretty(t).toLowerCase()} (${side})`}>
-              <span className="lp-tr-box" aria-hidden>
-                <span className="a" />
-                <span className="b">{t === 'typewriter' ? 'Type' : null}</span>
-              </span>
-              <span>{pretty(t)}</span>
-            </button>
-          ))}
-        </div>
-        <button className="btn ghost small" onClick={() => apply(null)}>
-          Remove {side === 'in' ? 'entrance' : 'exit'}
-        </button>
+        <Slider aria-label="Duration" min={0.2} max={2} step={0.1} value={dur} onChange={(e) => setDur(Number(e.target.value))} />
+        <span className="lp-value num small">{dur.toFixed(1)} s</span>
       </div>
-    </>
+      <TargetNote>{side === 'in' && 'Between two clips that touch, it blends one into the other.'}</TargetNote>
+      <div className="lp-grid">
+        <button type="button" className="tile" aria-pressed={current === 'none'} onClick={() => apply(null)}>
+          <span className="face muted">None</span>
+          <span className="name">No {side === 'in' ? 'entrance' : 'exit'}</span>
+        </button>
+        {TRANSITION_TYPES.map((t) => (
+          <button key={t} type="button" className={`tile lp-tr t-${t}`} aria-pressed={current === t} onClick={() => apply(t)}>
+            <span className="face" aria-hidden>
+              {a ? <Poster asset={a.asset} info={a.info} at={0.4} className="a" /> : <span className="a" />}
+              {t === 'typewriter' ? <span className="b">Type</span> : b ? <Poster asset={b.asset} info={b.info} at={a === b ? 0.95 : 0.4} className="b" /> : <span className="b" />}
+            </span>
+            <span className="name">{pretty(t)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 
 // ---------- effects ----------
 
-function filterCss(f: Partial<Filters>): string {
-  const parts: string[] = []
-  if (f.brightness !== undefined) parts.push(`brightness(${f.brightness})`)
-  if (f.contrast !== undefined) parts.push(`contrast(${f.contrast})`)
-  if (f.saturation !== undefined) parts.push(`saturate(${f.saturation})`)
-  if (f.hue) parts.push(`hue-rotate(${f.hue}deg)`)
-  if (f.blur) parts.push(`blur(${f.blur}px)`)
-  if (f.grayscale) parts.push(`grayscale(${f.grayscale})`)
-  if (f.sepia) parts.push(`sepia(${f.sepia})`)
-  if (f.invert) parts.push(`invert(${f.invert})`)
-  return parts.join(' ') || 'none'
+/** Selected clips that pass `test` and are not on a locked track; says what is missing when there are none. */
+function targets(test: (c: Clip) => boolean, missing: string): string[] {
+  const sel = selectedClips()
+  const fit = sel.filter(test).map((c) => c.id)
+  if (!fit.length) toast(sel.length ? missing : 'Select a clip first')
+  return editable(fit)
 }
+const hasPicture = (c: Clip): boolean => c.type !== 'audio'
 
 // [t, dx, dy]: a short decaying jitter
 const SHAKE: [number, number, number][] = [
@@ -607,122 +556,94 @@ const SHAKE: [number, number, number][] = [
   [0.6, 0, 0]
 ]
 
-function visualOnly(ids: string[]): string[] {
-  const p = projectState.get()
-  return ids.filter((id) => {
-    const c = p.clips.find((x) => x.id === id)
-    return c && c.type !== 'audio'
+function slowZoom(): void {
+  const ids = targets(hasPicture, 'A zoom needs a clip with a picture')
+  commit((p) => {
+    for (const id of ids) {
+      const c = ops.getClip(p, id)
+      const s = c.transform.scale
+      ops.setKeyframes(p, id, 'scale', [
+        { t: 0, v: s, ease: 'ease-in-out' },
+        { t: c.duration, v: ops.round(s * 1.15) }
+      ])
+    }
   })
 }
 
-const kenBurns = (): void =>
-  withSelection((ids) => {
-    const vis = visualOnly(ids)
-    if (!vis.length) return toast('Ken Burns needs a visual clip')
-    commit((p) => {
-      for (const id of vis) {
-        const c = ops.getClip(p, id)
-        const s = c.transform.scale
-        ops.setKeyframes(p, id, 'scale', [
-          { t: 0, v: s, ease: 'ease-in-out' },
-          { t: c.duration, v: ops.round(s * 1.15) }
-        ])
+function shake(): void {
+  const ids = targets(hasPicture, 'A shake needs a clip with a picture')
+  commit((p) => {
+    for (const id of ids) {
+      const c = ops.getClip(p, id)
+      const pts = SHAKE.filter(([t]) => t <= c.duration)
+      ops.setKeyframes(p, id, 'x', pts.map(([t, dx]) => ({ t, v: ops.round(c.transform.x + dx, 4) })))
+      ops.setKeyframes(p, id, 'y', pts.map(([t, , dy]) => ({ t, v: ops.round(c.transform.y + dy, 4) })))
+    }
+  })
+}
+
+function fadeBoth(): void {
+  const ids = targets(() => true, '')
+  commit((p) => {
+    for (const id of ids) {
+      const c = ops.getClip(p, id)
+      const d = Math.min(0.5, c.duration / 2)
+      c.animIn = { type: 'fade', duration: d }
+      c.animOut = { type: 'fade', duration: d }
+      if (ops.hasTime(c)) {
+        c.fadeIn = d
+        c.fadeOut = d
       }
-    })
+    }
   })
+}
 
-const shake = (): void =>
-  withSelection((ids) => {
-    const vis = visualOnly(ids)
-    if (!vis.length) return toast('Shake needs a visual clip')
-    commit((p) => {
-      for (const id of vis) {
-        const c = ops.getClip(p, id)
-        const pts = SHAKE.filter(([t]) => t <= c.duration)
-        ops.setKeyframes(p, id, 'x', pts.map(([t, dx]) => ({ t, v: ops.round(c.transform.x + dx, 4) })))
-        ops.setKeyframes(p, id, 'y', pts.map(([t, , dy]) => ({ t, v: ops.round(c.transform.y + dy, 4) })))
-      }
-    })
+function freeze(): void {
+  const t = timeState.get().t
+  const [id] = targets((c) => c.type === 'video' && !c.freeze && c.start < t && ops.clipEnd(c) > t, 'Move the playhead over the selected video clip')
+  if (!id) return
+  let frozen = ''
+  commit((p) => {
+    frozen = ops.freezeFrame(p, id, t, 2).id
   })
+  setUi({ selection: [frozen] })
+}
 
-const fadeBoth = (): void =>
-  withSelection((ids) =>
-    commit((p) => {
-      for (const id of ids) {
-        const c = ops.getClip(p, id)
-        const d = Math.min(0.5, c.duration / 2)
-        c.animIn = { type: 'fade', duration: d }
-        c.animOut = { type: 'fade', duration: d }
-        if (ops.hasTime(c)) {
-          c.fadeIn = d
-          c.fadeOut = d
-        }
-      }
-    })
-  )
-
-const speed = (s: number): void =>
-  withSelection((ids) => {
-    const p0 = projectState.get()
-    const timed = ids.filter((id) => {
-      const c = p0.clips.find((x) => x.id === id)
-      return c && ops.hasTime(c) && !c.freeze
-    })
-    if (!timed.length) return toast('Speed applies to video and audio clips')
-    commit((p) => {
-      for (const id of timed) ops.setSpeed(p, id, s)
-    })
-  })
-
-const freeze = (): void =>
-  withSelection((ids) => {
-    const p0 = projectState.get()
-    const t = timeState.get().t
-    const c = ids.map((id) => p0.clips.find((x) => x.id === id)).find((x) => x?.type === 'video' && x.start < t && ops.clipEnd(x) > t)
-    if (!c) return toast('Move the playhead over a selected video clip')
-    let frozen = ''
-    commit((p) => {
-      frozen = ops.freezeFrame(p, c.id, t, 2).id
-    })
-    setUi({ selection: [frozen] })
-  })
-
-const QUICK_FX: { label: string; icon: LucideIcon; run: () => void }[] = [
-  { label: 'Ken Burns zoom', icon: ZoomIn, run: kenBurns },
-  { label: 'Shake', icon: Vibrate, run: shake },
-  { label: 'Fade in/out', icon: Blend, run: fadeBoth },
-  { label: 'Speed 2×', icon: Rabbit, run: () => speed(2) },
-  { label: 'Speed 0.5×', icon: Turtle, run: () => speed(0.5) },
-  { label: 'Freeze frame', icon: Snowflake, run: freeze }
+const MOVES: { label: string; title: string; run: () => void }[] = [
+  { label: 'Slow zoom', title: 'Zoom in by 15% over the whole clip', run: slowZoom },
+  { label: 'Shake', title: 'A short shake at the start of the clip', run: shake },
+  { label: 'Fade in and out', title: 'Fade picture and sound at both ends', run: fadeBoth },
+  { label: 'Freeze frame', title: 'Hold the frame under the playhead for 2 seconds', run: freeze }
 ]
 
 function EffectsTab(): ReactNode {
+  const current = useSelected((c) => c && lookOf(c.filters))
+  const [pic] = usePictures()
+  const lookCss = (f: Partial<Filters>): CSSProperties => ({ filter: filterString(f, 0, 1) })
   return (
-    <>
-      <Head title="Effects">
-        <SelectionTag />
-      </Head>
-      <div className="lp-body">
-        <div className="section-title">Color looks</div>
-        <div className="lp-look-grid">
+    <div className="lp-stack">
+      <TargetNote />
+      <section className="lp-group" aria-label="Looks">
+        <h3 className="section-title">Looks</h3>
+        <div className="lp-grid three">
           {Object.entries(LOOKS).map(([id, f]) => (
-            <button key={id} className="lp-look" onClick={() => safe(() => applyLook(uiState.get().selection, id))} title={`Apply ${pretty(id)} look to the selection`}>
-              <span className="lp-look-swatch" style={{ filter: filterCss(f) }} />
-              <span>{pretty(id)}</span>
+            <button key={id} type="button" className="tile" aria-pressed={current === id} onClick={() => attempt(() => applyLook(uiState.get().selection, id))}>
+              <span className="face square">{pic ? <Poster asset={pic.asset} info={pic.info} at={0.4} style={lookCss(f)} /> : <span className="lp-scene" style={lookCss(f)} />}</span>
+              <span className="name">{pretty(id)}</span>
             </button>
           ))}
         </div>
-        <div className="section-title">Quick effects</div>
-        <div className="grid-tiles">
-          {QUICK_FX.map(({ label, icon: Icon, run }) => (
-            <button key={label} className="tile" onClick={run} title={label === 'Freeze frame' ? 'Hold the frame under the playhead for 2 s' : undefined}>
-              <Icon size={18} />
-              {label}
+      </section>
+      <section className="lp-group" aria-label="Movement">
+        <h3 className="section-title">Movement</h3>
+        <div className="lp-moves">
+          {MOVES.map((m) => (
+            <button key={m.label} type="button" className="btn" title={m.title} onClick={() => attempt(m.run)}>
+              {m.label}
             </button>
           ))}
         </div>
-        <p className="lp-hint">Effects apply to the selected clips and can be undone with Ctrl+Z.</p>
-      </div>
-    </>
+      </section>
+    </div>
   )
 }

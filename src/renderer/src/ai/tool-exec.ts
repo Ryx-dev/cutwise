@@ -7,7 +7,7 @@ import * as ops from '../../../shared/ops.ts'
 import { clamp } from '../../../shared/anim.ts'
 import { CAPTION_PRESETS, LOOKS, RESOLUTION_PRESETS, TEXT_PRESETS, TRANSITION_TYPES, defaultTextStyle } from '../../../shared/defaults.ts'
 import { COMPONENTS, componentCatalog, componentDefaults } from '../engine/components.ts'
-import { beginGesture, commit, endGesture, flash, projectState, redo, seek, setUi, timeState, toast, transcripts, uiState, undo } from '../store.ts'
+import { beginGesture, commit, endGesture, errText, flash, projectState, redo, seek, setBusy, setUi, timeState, toast, transcripts, uiState, undo } from '../store.ts'
 import { importSources, shapeFor } from '../actions.ts'
 import { renderStill } from '../engine/snapshot.ts'
 import { exportRunning, exportVideo } from '../engine/exporter.ts'
@@ -30,7 +30,6 @@ const fmt = (v: number): string => v.toFixed(2)
 const r3 = (v: number): number => ops.round(v, 3)
 const json = (v: unknown): string => JSON.stringify(v)
 const playhead = (): number => timeState.get().t
-const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const span = (c: Clip): string => `${fmt(c.start)}-${fmt(ops.clipEnd(c))}s`
 const describe = (c: Clip): string => `${c.type} clip ${c.id} on track ${c.trackId} at ${span(c)}`
 const durationNote = (): string => `Timeline is now ${fmt(ops.projectDuration(projectState.get()))}s.`
@@ -252,10 +251,7 @@ function retime(p: Project, c: Clip, props: A): void {
   }
   if (ops.isFree(p, c.trackId, c.start, ops.clipEnd(c), [c.id])) return
   if (explicitTrack) throw new Error(`${c.id} would overlap another clip on track ${c.trackId} at ${span(c)}.`)
-  const i = p.clips.indexOf(c)
-  p.clips.splice(i, 1)
-  c.trackId = ops.pickTrack(p, c.type, c.start, c.duration).id
-  p.clips.splice(i, 0, c)
+  ops.settleClip(p, c.id)
 }
 
 function setPos(c: Clip, a: A): void {
@@ -287,12 +283,6 @@ function speechClips(p: Project, exclude?: Clip): Clip[] {
 }
 
 const inflight = new Map<string, Promise<Transcript>>()
-function setBusy(id: string, label: string | null): void {
-  const busy = { ...uiState.get().busy }
-  if (label) busy[id] = label
-  else delete busy[id]
-  setUi({ busy })
-}
 
 /** Transcribe an asset once (cached in the project file). */
 export function ensureTranscript(asset: Asset): Promise<Transcript> {
@@ -686,7 +676,10 @@ const HANDLERS: Record<string, (a: A) => Out | Promise<Out>> = {
   },
 
   trim_clip: (a) => {
-    commit((p) => ops.trimClip(p, a.clipId, a.start, a.end))
+    commit((p) => {
+      ops.trimClip(p, a.clipId, a.start, a.end)
+      ops.settleClip(p, a.clipId)
+    })
     return json(compactClip(ops.getClip(projectState.get(), a.clipId)))
   },
 
@@ -704,7 +697,6 @@ const HANDLERS: Record<string, (a: A) => Out | Promise<Out>> = {
   remove_silences: async (a) => {
     const p0 = projectState.get()
     const c0 = ops.getClip(p0, a.clipId)
-    if (ops.getTrack(p0, c0.trackId).locked) throw new Error(`Track ${c0.trackId} is locked.`)
     const asset = audioAsset(p0, c0)
     const src = await window.api.detectSilences(asset.path, c0.srcIn ?? 0, c0.duration * (c0.speed ?? 1), a.thresholdDb ?? -35, a.minDuration ?? 0.5)
     let count = 0
@@ -904,7 +896,7 @@ const HANDLERS: Record<string, (a: A) => Out | Promise<Out>> = {
     let path: string = a.path ?? (await window.api.defaultExportPath(p.name))
     if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(path)) throw new Error('path must be absolute.')
     if (!/\.mp4$/i.test(path)) path += '.mp4'
-    exportVideo({ outPath: path, crf: a.crf, fps: a.fps, width: a.width, height: a.height, start: a.start, end: a.end }).then(
+    exportVideo({ outPath: path, replace: true, crf: a.crf, fps: a.fps, width: a.width, height: a.height, start: a.start, end: a.end }).then(
       (out) => toast(`Exported ${out}`),
       (e) => errText(e) !== 'cancelled' && toast(`Export failed: ${errText(e)}`, 'error')
     )
@@ -934,6 +926,16 @@ const HANDLERS: Record<string, (a: A) => Out | Promise<Out>> = {
 }
 
 const NOT_IN_BATCH = new Set(['batch', 'history', 'export_video'])
+/** Tools that change the clips they name, which a locked track forbids. */
+const EDITS_CLIPS = new Set(['update_clips', 'set_keyframes', 'split', 'trim_clip', 'delete_clips', 'remove_silences', 'remove_words', 'auto_duck', 'clip_action'])
+function assertUnlocked(a: A): void {
+  const p = projectState.get()
+  for (const id of [a.clipId, a.musicClipId, ...(a.clipIds ?? [])]) {
+    if (!id) continue
+    const t = ops.getTrack(p, ops.getClip(p, id).trackId)
+    if (t.locked) throw new Error(`${id} is on locked track ${t.id} "${t.name}". Unlock it with manage_tracks if the user wants this change.`)
+  }
+}
 const DEFS = new Map(TOOLS.map((t) => [t.name, t]))
 
 async function run(name: string, args: unknown): Promise<ToolContent[]> {
@@ -942,6 +944,7 @@ async function run(name: string, args: unknown): Promise<ToolContent[]> {
   if (!def || !handler) throw new Error(`Unknown tool "${name}".`)
   const problems = validateArgs(def.inputSchema, args ?? {})
   if (problems.length) throw new Error(`Invalid arguments for ${name}: ${problems.join('; ')}`)
+  if (EDITS_CLIPS.has(name)) assertUnlocked((args ?? {}) as A)
   const out = await handler((args ?? {}) as A)
   return typeof out === 'string' ? [{ type: 'text', text: out }] : out
 }
@@ -950,8 +953,9 @@ async function run(name: string, args: unknown): Promise<ToolContent[]> {
 function highlight(before: Project): void {
   const after = projectState.get()
   if (after === before) return
-  const old = new Map(before.clips.map((c) => [c.id, JSON.stringify(c)]))
-  flash(after.clips.filter((c) => old.get(c.id) !== JSON.stringify(c)).map((c) => c.id))
+  // commit() keeps the objects an edit did not touch
+  const old = new Set(before.clips)
+  flash(after.clips.filter((c) => !old.has(c)).map((c) => c.id))
 }
 
 export async function executeTool(name: string, args: unknown): Promise<ToolResult> {

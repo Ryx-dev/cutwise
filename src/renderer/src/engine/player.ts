@@ -3,7 +3,7 @@ import type { Clip } from '../../../shared/types.ts'
 import { clipEnd, projectDuration, timelineToSource } from '../../../shared/ops.ts'
 import { clamp, propAt } from '../../../shared/anim.ts'
 import { projectState, timeState } from '../store.ts'
-import { existingEl, gcMedia, mediaEl, pauseAll } from './media-pool.ts'
+import { existingEl, gcMedia, mediaEl, pauseAll, setGain } from './media-pool.ts'
 import { handleAfter } from './render.ts'
 
 let raf = 0
@@ -47,7 +47,7 @@ export function syncMedia(t: number, playing: boolean): void {
     const want = timelineToSource(c, Math.min(t, c.start + c.duration + 5))
     const muted = !audible || !!c.muted || track.muted || !asset.hasAudio
     el.muted = muted
-    if (!muted) el.volume = clamp((c.volume ?? 1) * track.volume * propAt(c, 'volume', local) * fadeGain(c, local), 0, 1)
+    if (!muted) setGain(el, Math.max(0, (c.volume ?? 1) * track.volume * propAt(c, 'volume', local) * fadeGain(c, local)))
     const rate = clamp(c.freeze ? 1 : (c.speed ?? 1), 0.0625, 16)
     if (el.playbackRate !== rate) el.playbackRate = rate
     if (playing && !c.freeze) {
@@ -63,6 +63,8 @@ export function syncMedia(t: number, playing: boolean): void {
 }
 
 function tick(): void {
+  // playback was stopped by something other than pause(), such as opening another project
+  if (!timeState.get().playing) return
   const dur = projectDuration(projectState.get())
   const t = t0 + (performance.now() - wall0) / 1000
   if (t >= dur) {

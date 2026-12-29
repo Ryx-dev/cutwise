@@ -11,6 +11,9 @@ export const FILTER_DEFAULTS: Filters = {
   invert: 0
 }
 
+/** Color of new shapes and templates. */
+export const ACCENT = '#e5531a'
+
 export function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 8)}`
 }
@@ -39,7 +42,7 @@ export function defaultTextStyle(over: Partial<TextStyle> = {}): TextStyle {
 }
 
 export function defaultShape(over: Partial<ShapeProps> = {}): ShapeProps {
-  return { kind: 'rect', width: 400, height: 240, fill: '#7c5cff', stroke: null, strokeWidth: 0, radius: 24, ...over }
+  return { kind: 'rect', width: 400, height: 240, fill: ACCENT, stroke: null, strokeWidth: 0, radius: 24, ...over }
 }
 
 export function newTrack(kind: Track['kind'], name: string): Track {

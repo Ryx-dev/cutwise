@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { evalKeyframes } from '../src/shared/anim.ts'
 import { atempoChain, buildAudioMix, keyframeExpr } from '../src/shared/audio-graph.ts'
 import type { AudioMixInput } from '../src/shared/types.ts'
 
@@ -25,6 +26,16 @@ test('atempoChain chains instances outside 0.5..100', () => {
 
 test('keyframeExpr is piecewise linear and holds the ends', () => {
   assert.equal(keyframeExpr([{ t: 1, v: 1 }, { t: 0, v: 0 }]), 'if(lt(t,0),0,if(lt(t,1),0+(1)*(t-0)/1,1))')
+})
+
+test('keyframeExpr follows the easing the preview uses', () => {
+  const ffmpegFns = { if: (c: number, a: number, b: number) => (c ? a : b), lt: (a: number, b: number) => Number(a < b), pow: Math.pow }
+  const value = (expr: string, t: number): number => new Function('IF', 'lt', 'pow', 't', `return ${expr.replaceAll('if(', 'IF(')}`)(ffmpegFns.if, ffmpegFns.lt, ffmpegFns.pow, t)
+  for (const ease of ['linear', 'ease-in', 'ease-out', 'ease-in-out', 'hold'] as const) {
+    const kfs = [{ t: 0.5, v: 1, ease }, { t: 2.5, v: 0.2, ease }, { t: 3, v: 0.9 }]
+    const expr = keyframeExpr(kfs)
+    for (let t = 0; t < 3.5; t += 0.13) assert.ok(Math.abs(value(expr, t) - evalKeyframes(kfs, t)) < 1e-3, `${ease} at ${t}`)
+  }
 })
 
 test('cuts from one file share one input; overlapping clips get their own lane', () => {

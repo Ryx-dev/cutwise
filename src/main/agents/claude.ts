@@ -48,6 +48,7 @@ export class ClaudeSession implements AgentSession {
   private cancelling = false
   private names = new Map<string, string>()
   private stderr = ''
+  private spent = 0 // total_cost_usd of the last result: the CLI reports a running total per process
   private killTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private o: ClaudeOptions) {
@@ -79,6 +80,7 @@ export class ClaudeSession implements AgentSession {
     const proc = spawnCli(o.exe, args, { cwd: o.cwd, env: cleanEnv() })
     this.proc = proc
     this.stderr = ''
+    this.spent = 0
     proc.stderr?.on('data', (d: Buffer) => (this.stderr = (this.stderr + d.toString()).slice(-4000)))
     createInterface({ input: proc.stdout! }).on('line', (line) => {
       let msg: Msg
@@ -136,7 +138,9 @@ export class ClaudeSession implements AgentSession {
       case 'result': {
         const cancelled = this.cancelling
         if (m.is_error && !cancelled) emit({ kind: 'error', message: String(m.result || m.errors?.join(' ') || m.subtype || 'Claude Code reported an error') })
-        emit({ kind: 'turn_end', stopReason: cancelled ? 'cancelled' : m.subtype, costUsd: m.total_cost_usd })
+        const total = Number(m.total_cost_usd) || this.spent
+        emit({ kind: 'turn_end', stopReason: cancelled ? 'cancelled' : m.subtype, costUsd: total - this.spent })
+        this.spent = total
         this.finish()
         break
       }

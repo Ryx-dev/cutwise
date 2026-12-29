@@ -7,6 +7,8 @@ export interface Slice<T> {
   set(v: T | ((prev: T) => T)): void
   subscribe(f: () => void): () => void
   use(): T
+  /** Re-render only when the selected part changes. Select primitives or stored references, never a new object. */
+  use<R>(select: (v: T) => R): R
 }
 
 export function slice<T>(initial: T): Slice<T> {
@@ -21,12 +23,17 @@ export function slice<T>(initial: T): Slice<T> {
     get,
     subscribe,
     set(v) {
-      value = typeof v === 'function' ? (v as (p: T) => T)(value) : v
+      const next = typeof v === 'function' ? (v as (p: T) => T)(value) : v
+      if (Object.is(next, value)) return
+      value = next
       subs.forEach((f) => f())
     },
-    use: () => useSyncExternalStore(subscribe, get)
+    use: <R,>(select?: (v: T) => R) => useSyncExternalStore(subscribe, select ? () => select(value) : (get as () => T & R))
   }
 }
+
+/** Copy of `patch` onto `obj`, or `obj` itself when it already has those values. */
+const merged = <T extends object>(obj: T, patch: Partial<T>): T => ((Object.keys(patch) as (keyof T)[]).every((k) => Object.is(obj[k], patch[k])) ? obj : { ...obj, ...patch })
 
 export interface ExportJobState {
   status: 'running' | 'done' | 'error' | 'cancelled'
@@ -44,7 +51,7 @@ export interface UiState {
   dirty: boolean
   exportJob: ExportJobState | null
   flash: string[] // clip ids recently changed by AI
-  busy: Record<string, string> // asset id -> work in progress ("Transcribing…")
+  busy: Record<string, string> // asset id (or 'import') -> work in progress ("Transcribing…")
   toast: { text: string; kind: 'info' | 'error' } | null
   showSettings: boolean
   showExport: boolean
@@ -80,7 +87,7 @@ export const timeState = slice<{ t: number; playing: boolean }>({ t: 0, playing:
 export const mediaCache = slice<Record<string, MediaInfo>>({})
 export const transcripts = slice<Record<string, Transcript>>({})
 
-export const setUi = (patch: Partial<UiState>): void => uiState.set((u) => ({ ...u, ...patch }))
+export const setUi = (patch: Partial<UiState>): void => uiState.set((u) => merged(u, patch))
 
 // ---------- history ----------
 
@@ -90,7 +97,7 @@ let lastKey: string | null = null
 let lastAt = 0
 let gestureBase: Project | null = null
 export const historyState = slice({ canUndo: false, canRedo: false })
-const syncHistory = (): void => historyState.set({ canUndo: past.length > 0, canRedo: future.length > 0 })
+const syncHistory = (): void => historyState.set((h) => merged(h, { canUndo: past.length > 0, canRedo: future.length > 0 }))
 
 function pushPast(p: Project): void {
   past.push(p)
@@ -99,13 +106,35 @@ function pushPast(p: Project): void {
 }
 
 /**
+ * `next` with every part that equals the same part of `prev` replaced by the old object, so memoized
+ * views skip what an edit did not touch. Items with an id are matched by id, others by position.
+ */
+export function share<T>(prev: T, next: T): T {
+  if (Object.is(prev, next) || typeof prev !== 'object' || typeof next !== 'object' || !prev || !next) return next
+  if (Array.isArray(prev) !== Array.isArray(next)) return next
+  if (Array.isArray(prev) && Array.isArray(next)) {
+    const byId = new Map<unknown, unknown>()
+    for (const v of prev) if (v?.id !== undefined) byId.set(v.id, v)
+    const out = next.map((v, i) => share(byId.size ? byId.get(v?.id) : prev[i], v))
+    return out.length === prev.length && out.every((v, i) => Object.is(v, prev[i])) ? prev : (out as T)
+  }
+  const a = prev as Record<string, unknown>
+  const b = next as Record<string, unknown>
+  const keys = Object.keys(b)
+  const out = Object.fromEntries(keys.map((k) => [k, share(a[k], b[k])]))
+  return keys.length === Object.keys(a).length && keys.every((k) => k in a && Object.is(out[k], a[k])) ? prev : (out as T)
+}
+
+/**
  * Apply an edit as one undo step. `fn` mutates a clone; if it throws, nothing changes.
  * Edits sharing a coalesceKey within 1.2s merge into one step (slider drags).
  */
 export function commit(fn: (p: Project) => void, coalesceKey?: string): void {
   const prev = projectState.get()
-  const next = structuredClone(prev)
-  fn(next)
+  const draft = structuredClone(prev)
+  fn(draft)
+  const next = share(prev, draft)
+  if (next === prev) return
   const now = performance.now()
   const merge = coalesceKey !== undefined && coalesceKey === lastKey && now - lastAt < 1200
   if (!merge && !gestureBase) pushPast(prev)
@@ -136,9 +165,7 @@ export function undo(steps = 1): number {
     projectState.set(past.pop()!)
     n++
   }
-  lastKey = null
-  pruneSelection(projectState.get())
-  syncHistory()
+  if (n) afterHistoryStep()
   return n
 }
 export function redo(steps = 1): number {
@@ -148,9 +175,14 @@ export function redo(steps = 1): number {
     projectState.set(future.pop()!)
     n++
   }
-  lastKey = null
-  syncHistory()
+  if (n) afterHistoryStep()
   return n
+}
+function afterHistoryStep(): void {
+  lastKey = null
+  pruneSelection(projectState.get())
+  setUi({ dirty: true })
+  syncHistory()
 }
 
 export function loadProject(file: ProjectFile, path: string | null): void {
@@ -179,7 +211,15 @@ export const selectedClips = (): Clip[] => {
 }
 
 export function seek(t: number): void {
-  timeState.set((s) => ({ ...s, t: Math.max(0, t) }))
+  timeState.set((s) => merged(s, { t: Math.max(0, t) }))
+}
+
+/** Say what is being done in the background for an asset; null when it is finished. */
+export function setBusy(id: string, label: string | null): void {
+  const busy = { ...uiState.get().busy }
+  if (label) busy[id] = label
+  else delete busy[id]
+  setUi({ busy })
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined
@@ -187,6 +227,41 @@ export function toast(text: string, kind: 'info' | 'error' = 'info'): void {
   setUi({ toast: { text, kind } })
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => setUi({ toast: null }), kind === 'error' ? 6000 : 3000)
+}
+
+export const errText = (e: unknown): string => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
+
+/** Run what a click or key asked for; a failure shows as a toast instead of vanishing. */
+export function attempt(f: () => unknown): void {
+  const fail = (e: unknown): void => toast(errText(e), 'error')
+  try {
+    const r = f()
+    if (r instanceof Promise) r.catch(fail)
+  } catch (e) {
+    fail(e)
+  }
+}
+
+export interface Question {
+  title: string
+  body?: string
+  action: string // label of the button that answers yes
+  cancel?: string // label of the button that answers no
+  danger?: boolean // yes loses work
+}
+export const questionState = slice<(Question & { answer: (yes: boolean | null) => void }) | null>(null)
+/** Ask in the app window. Resolves true for `action`, false for `cancel`, null when dismissed. */
+export function ask(q: Question): Promise<boolean | null> {
+  questionState.get()?.answer(null)
+  return new Promise((resolve) =>
+    questionState.set({
+      ...q,
+      answer: (yes) => {
+        questionState.set(null)
+        resolve(yes)
+      }
+    })
+  )
 }
 
 export function flash(ids: string[]): void {
