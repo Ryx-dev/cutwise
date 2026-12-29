@@ -202,10 +202,6 @@
 .tl-clips:focus-visible {
   outline-offset: -2px;
 }
-/* a selected clip shows where the keyboard is */
-.tl-clips[aria-activedescendant]:focus-visible {
-  outline: none;
-}
 .tl-clip {
   position: absolute;
   overflow: clip;

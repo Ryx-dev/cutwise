@@ -34,9 +34,10 @@ import ExportDialog from './ui/ExportDialog.tsx'
 import { Resizer } from './ui/resize.tsx'
 import { MenuHost, QuestionDialog, Tabs, Toast } from './ui/common.tsx'
 
-// :focus-visible turns true on the first key press after a click, so remember how focus got where it is
-let clicked = false
-const onPointerDown = (): void => void (clicked = true)
+// :focus-visible turns true on the first key press after a click, so remember how focus got where it is.
+// It is kept on the page itself because styles.css needs it too.
+const root = document.documentElement
+const onPointerDown = (): void => root.setAttribute('data-clicked', '')
 
 /** Does the focused control use this key itself? The editor gets all other keys. */
 function ownsKey(el: Element, key: string): boolean {
@@ -47,11 +48,11 @@ function ownsKey(el: Element, key: string): boolean {
     return el.type !== 'color'
   }
   // Space presses a button that was reached with the keyboard; after a mouse click it plays
-  return key === ' ' && !clicked && el.matches('button, summary')
+  return key === ' ' && !root.hasAttribute('data-clicked') && el.matches('button, summary')
 }
 
 function onKey(e: KeyboardEvent): void {
-  if (e.key === 'Tab') clicked = false
+  if (e.key === 'Tab') root.removeAttribute('data-clicked')
   if (e.defaultPrevented || document.querySelector('dialog[open]')) return
   const run = (f: () => unknown): void => {
     e.preventDefault()

@@ -82,6 +82,10 @@ body {
   outline: 2px solid var(--accent-2);
   outline-offset: 1px;
 }
+/* after a click the keys go to the editor, so a shortcut must not put a ring on what was clicked */
+[data-clicked] :is(button, summary, .tl-clips):focus-visible:not([role='tab'], dialog *) {
+  outline: none;
+}
 .lucide {
   flex: none;
   stroke-width: 1.75;
@@ -406,7 +410,8 @@ input[type='checkbox'] {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 2px var(--accent);
+  /* the dark line inside keeps the ring visible on a bright picture */
+  box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--bg);
 }
 @media (hover: hover) and (pointer: fine) {
   .tile:hover {
