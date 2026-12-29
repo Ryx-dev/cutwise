@@ -212,6 +212,9 @@
 .preview-stage:fullscreen {
   background: #000;
 }
+.preview-stage:fullscreen .preview-canvas {
+  pointer-events: none;
+}
 .preview-empty {
   position: absolute;
   inset: 0;

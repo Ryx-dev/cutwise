@@ -281,7 +281,7 @@ export default function Preview(): ReactNode {
       ctx.fillStyle = LINE
       if (center?.x) ctx.fillRect(Math.round(bw / 2) - 1, 0, 2, bh)
       if (center?.y) ctx.fillRect(0, Math.round(bh / 2) - 1, bw, 2)
-      if (!timeState.get().playing) drawSelection(ctx, proj, t, scale)
+      if (!timeState.get().playing && !document.fullscreenElement) drawSelection(ctx, proj, t, scale)
     }
     const invalidate = (): void => {
       if (!raf) raf = requestAnimationFrame(draw)
@@ -420,7 +420,16 @@ export default function Preview(): ReactNode {
 
   return (
     <main className="panel preview">
-      <div className="preview-stage" ref={wrapRef} onPointerDown={(e) => e.target === e.currentTarget && selectClip(null)}>
+      <div
+        className="preview-stage"
+        ref={wrapRef}
+        onPointerDown={(e) => {
+          if (e.target !== e.currentTarget) return
+          // full screen is for watching: the picture lets clicks through to here
+          if (!document.fullscreenElement) selectClip(null)
+          else if (e.button === 0) togglePlay()
+        }}
+      >
         <canvas
           ref={canvasRef}
           role="img"
