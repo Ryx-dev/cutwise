@@ -372,7 +372,7 @@ export default function ChatPanel(): ReactNode {
     if (agyModel !== null) attempt(window.api.agentWarm)
   }, [agyModel])
   return (
-    <section className="panel chat" aria-label="Chat">
+    <div className="panel chat">
       <header className="chat-head">
         <select className="chat-pick" aria-label="AI agent" title="AI agent" value={provider} disabled={busy} onChange={(e) => attempt(() => updateSettings({ provider: e.target.value as AgentProvider }))}>
           <option value="claude">Claude Code</option>
@@ -388,6 +388,6 @@ export default function ChatPanel(): ReactNode {
       </header>
       <Messages missing={missing} />
       <Composer />
-    </section>
+    </div>
   )
 }

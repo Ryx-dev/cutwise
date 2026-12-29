@@ -65,7 +65,7 @@ function Group({ title, actions, children }: { title?: string; actions?: ReactNo
     <section className="insp-group">
       {title && (
         <header>
-          <h3 className="section-title">{title}</h3>
+          <h2 className="section-title">{title}</h2>
           {actions}
         </header>
       )}

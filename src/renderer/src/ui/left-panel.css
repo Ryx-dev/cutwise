@@ -72,7 +72,7 @@
 .lp-stack > .lp-group + .lp-group {
   margin-top: 18px;
 }
-.lp-group h3 {
+.lp-group h2 {
   margin: 0;
 }
 .lp-note {
@@ -142,6 +142,17 @@
 }
 .lp-asset .tile {
   width: 100%;
+}
+/* content-visibility cuts off what is drawn around the tile */
+.lp-asset .tile:focus-visible {
+  outline: none;
+}
+.lp-asset .tile:focus-visible > .face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px var(--accent-2);
 }
 .lp-asset .name {
   align-self: flex-start;

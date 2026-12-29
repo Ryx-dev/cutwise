@@ -78,13 +78,13 @@ export default function Toolbar(): ReactNode {
   return (
     <header className="toolbar">
       <div className="tb-side">
-        <span className="tb-brand" translate="no">
+        <h1 className="tb-brand" translate="no">
           <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden>
             <path d="M16.6 5.6A8 8 0 1 0 16.6 14.4" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" />
             <path d="M8 6.9v6.2L13.2 10Z" fill="currentColor" stroke="currentColor" strokeLinejoin="round" />
           </svg>
           Cutwise
-        </span>
+        </h1>
         <button type="button" className="btn ghost small" aria-haspopup="menu" onClick={(e) => openMenu(e, FILE_MENU)}>
           Menu <ChevronDown size={14} />
         </button>

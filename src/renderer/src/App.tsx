@@ -213,17 +213,19 @@ export default function App(): ReactNode {
         <Preview />
         <Inspector />
       </div>
-      <div className="timeline-area">
+      <section className="timeline-area" aria-label="Timeline">
         <Resizer panel="--timeline-h" />
         <Timeline />
-      </div>
+      </section>
       {chatOpen && (
-        <div className="chat-area">
+        <aside className="chat-area" aria-label="Chat">
           <Resizer panel="--chat-w" />
           <ChatPanel />
-        </div>
+        </aside>
       )}
-      <Tabs className="tabs side-tabs" label="Side panel" tabs={[...SIDE]} value={chatOpen ? 'chat' : 'details'} onChange={(id) => setUi({ chatOpen: id === 'chat' })} />
+      <nav className="side-tabs" aria-label="Side panel">
+        <Tabs label="Side panel" tabs={[...SIDE]} value={chatOpen ? 'chat' : 'details'} onChange={(id) => setUi({ chatOpen: id === 'chat' })} />
+      </nav>
       {showSettings && <SettingsDialog />}
       {showExport && <ExportDialog />}
       <QuestionDialog />

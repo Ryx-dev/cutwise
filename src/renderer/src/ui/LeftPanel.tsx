@@ -155,7 +155,7 @@ const AssetTile = memo(function AssetTile({ asset: a }: { asset: Asset }): React
         type="button"
         className="tile"
         title={missing ? `Not found: ${a.path}` : a.path}
-        aria-label={missing ? `Find ${a.name}, its file is missing` : `Add ${a.name} to the timeline`}
+        aria-description={missing ? 'Press Enter to find the file' : 'Press Enter to add it to the timeline'}
         disabled={missing && !!busy}
         onDoubleClick={missing ? undefined : add}
         // a press on Enter has no click count; a single mouse click only focuses the tile
@@ -171,7 +171,7 @@ const AssetTile = memo(function AssetTile({ asset: a }: { asset: Asset }): React
           ) : (
             <KindIcon size={20} />
           )}
-          {missing ? <span className="lp-tag">Not found</span> : used && <span className="lp-tag">Added</span>}
+          {(missing || used) && <span className="lp-tag">{missing ? 'Not found' : 'Added'}</span>}
           {a.kind !== 'image' && <span className="lp-tag time num">{fmtDur(a.duration)}</span>}
           {busy && (
             <span className="lp-busy">
@@ -396,7 +396,7 @@ function ElementsTab(): ReactNode {
       {groups.length === 0 && <p className="empty">No elements match “{q}”.</p>}
       {groups.map(([category, names]) => (
         <section key={category} className="lp-group" aria-label={category}>
-          <h3 className="section-title">{category}</h3>
+          <h2 className="section-title">{category}</h2>
           <div className="lp-grid">
             {names.map((name) => (
               <TemplateTile key={name} name={name} />
@@ -633,7 +633,7 @@ function EffectsTab(): ReactNode {
     <div className="lp-stack">
       <TargetNote />
       <section className="lp-group" aria-label="Looks">
-        <h3 className="section-title">Looks</h3>
+        <h2 className="section-title">Looks</h2>
         <div className="lp-grid three">
           {Object.entries(LOOKS).map(([id, f]) => (
             <button key={id} type="button" className="tile" aria-pressed={current === id} onClick={() => attempt(() => applyLook(uiState.get().selection, id))}>
@@ -644,7 +644,7 @@ function EffectsTab(): ReactNode {
         </div>
       </section>
       <section className="lp-group" aria-label="Movement">
-        <h3 className="section-title">Movement</h3>
+        <h2 className="section-title">Movement</h2>
         <div className="lp-moves">
           {MOVES.map((m) => (
             <button key={m.label} type="button" className="btn" title={m.title} onClick={() => attempt(m.run)}>

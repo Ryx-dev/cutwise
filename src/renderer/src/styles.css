@@ -400,9 +400,13 @@ input[type='checkbox'] {
 .tile[aria-pressed='true'] {
   color: var(--text);
 }
-.tile[aria-pressed='true'] > .face {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+/* above the picture, which would cover an outline */
+.tile[aria-pressed='true'] > .face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 @media (hover: hover) and (pointer: fine) {
   .tile:hover {

@@ -20,6 +20,7 @@ input.insp-title:not(:disabled):hover {
 input.insp-title:focus {
   outline: none;
   background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .insp > .tabs {
   flex: none;
@@ -61,7 +62,7 @@ input.insp-title:focus {
   min-height: 26px;
   margin-top: -4px;
 }
-.insp-group h3 {
+.insp-group h2 {
   flex: 1;
   margin: 0;
 }
@@ -125,9 +126,9 @@ input.insp-title:focus {
   display: grid;
   flex: none;
   place-items: center;
-  width: 20px;
+  width: 24px;
   height: 24px;
-  margin: 0 -6px 0 -2px;
+  margin: 0 -8px 0 -4px;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -137,6 +138,10 @@ input.insp-title:focus {
 }
 .insp-key:hover {
   color: var(--text);
+}
+/* a ring around it would be cut off at the edge of the panel */
+.insp-key:focus-visible {
+  outline-offset: -2px;
 }
 .animated .insp-key {
   color: var(--accent-2);
