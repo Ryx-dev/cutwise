@@ -1013,7 +1013,8 @@ function CaptionStyle({ clip }: { clip: Clip }): ReactNode {
           if (!pr) return
           edit(clip.id, 'cc:preset', (c) => {
             if (!c.captions) return
-            Object.assign(c.captions, { preset: id, mode: pr.mode, highlightColor: pr.highlightColor, style: defaultTextStyle(pr.style) })
+            Object.assign(c.captions, { preset: id, mode: pr.mode, highlightColor: pr.highlightColor, style: defaultTextStyle(pr.style), pop: undefined, fade: undefined })
+            for (const s of c.captions.segments) for (const w of s.words ?? []) delete w.color
             c.transform.y = pr.y
           })
         }}
@@ -1024,7 +1025,8 @@ function CaptionStyle({ clip }: { clip: Clip }): ReactNode {
         options={[
           { value: 'karaoke', label: 'Phrase, spoken word highlighted' },
           { value: 'phrase', label: 'Phrase' },
-          { value: 'word', label: 'One word at a time' }
+          { value: 'word', label: 'One word at a time' },
+          { value: 'build', label: 'Words fade in and stay' }
         ]}
         onChange={(m) => setCap('mode', (c) => void (c.mode = m as CaptionMode))}
       />

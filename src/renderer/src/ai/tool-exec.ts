@@ -225,7 +225,7 @@ function applyProps(p: Project, c: Clip, props: A): void {
         const o = objArg(v, k)
         if (o.preset !== undefined) applyCaptionPreset(c, String(o.preset))
         if (o.mode !== undefined) {
-          if (!['phrase', 'karaoke', 'word'].includes(String(o.mode))) throw new Error('captions.mode must be phrase, karaoke or word')
+          if (!['phrase', 'karaoke', 'word', 'build'].includes(String(o.mode))) throw new Error('captions.mode must be phrase, karaoke, word or build')
           c.captions.mode = o.mode as CaptionMode
         }
         if (o.highlightColor !== undefined) c.captions.highlightColor = String(o.highlightColor)

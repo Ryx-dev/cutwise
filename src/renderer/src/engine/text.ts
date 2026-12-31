@@ -54,6 +54,27 @@ export function clearShadow(ctx: CanvasRenderingContext2D): void {
   ctx.shadowOffsetY = 0
 }
 
+/** One piece of text with its shadow, outline and glow. Leaves the canvas state changed: save it first. */
+export function paintText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, s: TextStyle, color: string, pxScale: number): void {
+  if (!s.background) applyShadow(ctx, s, pxScale)
+  if (s.stroke && s.stroke.width > 0) {
+    ctx.lineJoin = s.stroke.join ?? 'round'
+    ctx.miterLimit = 4
+    ctx.lineWidth = s.stroke.width * 2
+    ctx.strokeStyle = s.stroke.color
+    ctx.strokeText(text, x, y)
+    clearShadow(ctx)
+  }
+  ctx.fillStyle = color
+  ctx.fillText(text, x, y)
+  if (s.glow) {
+    clearShadow(ctx)
+    ctx.shadowColor = color
+    ctx.shadowBlur = s.glow * pxScale
+    ctx.fillText(text, x, y)
+  }
+}
+
 /** Draw a styled text block centered on the origin. `chars` (0..1) reveals text progressively. Returns block size. */
 export function drawTextBlock(ctx: CanvasRenderingContext2D, raw: string, s: TextStyle, canvasW: number, pxScale: number, chars = 1): { w: number; h: number } {
   setupFont(ctx, s)
@@ -82,17 +103,7 @@ export function drawTextBlock(ctx: CanvasRenderingContext2D, raw: string, s: Tex
     budget -= line.length
     const y = top + lineH * (i + 0.5)
     ctx.save()
-    if (!s.background) applyShadow(ctx, s, pxScale)
-    if (s.stroke && s.stroke.width > 0) {
-      ctx.lineJoin = 'round'
-      ctx.miterLimit = 2
-      ctx.lineWidth = s.stroke.width * 2
-      ctx.strokeStyle = s.stroke.color
-      ctx.strokeText(shown, x, y)
-      clearShadow(ctx)
-    }
-    ctx.fillStyle = s.color
-    ctx.fillText(shown, x, y)
+    paintText(ctx, shown, x, y, s, s.color, pxScale)
     ctx.restore()
   })
   return { w: blockW, h: blockH }

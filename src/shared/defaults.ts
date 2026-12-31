@@ -192,6 +192,8 @@ export const BLEND_MODES = ['source-over', 'screen', 'multiply', 'overlay', 'lig
 export const FONT_FAMILIES = [
   'Montserrat',
   'Bebas Neue',
+  'Anton',
+  'Poppins',
   'Segoe UI',
   'Arial',
   'Impact',

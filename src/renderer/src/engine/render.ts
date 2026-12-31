@@ -4,7 +4,7 @@ import { clipEnd } from '../../../shared/ops.ts'
 import { clamp, ease, propAt } from '../../../shared/anim.ts'
 import { COMPONENTS, componentDefaults, stillAt } from './components.ts'
 import { chromaKey } from './chroma.ts'
-import { applyCase, applyShadow, clearShadow, drawTextBlock, roundRectPath, setupFont, wrapLines } from './text.ts'
+import { applyCase, drawTextBlock, paintText, roundRectPath, setupFont, wrapLines } from './text.ts'
 
 export type Drawable = HTMLVideoElement | HTMLImageElement | ImageBitmap | HTMLCanvasElement
 
@@ -467,14 +467,17 @@ function drawCaptions(ctx: CanvasRenderingContext2D, c: Clip, local: number, W: 
   if (cap.mode === 'word') {
     const w = words[active]
     const since = local - w.start
-    const pop = since < 0.12 ? 0.75 + (since / 0.12) * 0.33 : since < 0.2 ? 1.08 - ((since - 0.12) / 0.08) * 0.08 : 1
+    const pop = cap.pop ? (cap.pop[Math.floor(since * 60 + 1e-3)] ?? 1) : since < 0.12 ? 0.75 + (since / 0.12) * 0.33 : since < 0.2 ? 1.08 - ((since - 0.12) / 0.08) * 0.08 : 1
+    // a long word gets smaller instead of running out of the picture
+    setupFont(ctx, s)
+    const size = pop * Math.min(1, (s.maxWidth * W) / Math.max(1, ctx.measureText(applyCase(w.text, s)).width + 2 * (s.stroke?.width ?? 0)))
     ctx.save()
-    ctx.scale(pop, pop)
-    drawTextBlock(ctx, w.text, { ...s, color: cap.highlightColor || s.color }, W, pxScale * pop)
+    ctx.scale(size, size)
+    drawTextBlock(ctx, w.text, { ...s, maxWidth: Infinity, color: w.color ?? (cap.highlightColor || s.color) }, W, pxScale * size)
     ctx.restore()
     return
   }
-  // karaoke: whole phrase, active word highlighted and slightly enlarged
+  // karaoke: whole phrase, active word highlighted and slightly enlarged. build: words fade in and stay
   setupFont(ctx, s)
   const texts = words.map((w) => applyCase(w.text, s))
   const lines = wrapLines(ctx, texts.join(' '), s.maxWidth * W)
@@ -489,27 +492,20 @@ function drawCaptions(ctx: CanvasRenderingContext2D, c: Clip, local: number, W: 
     let x = s.align === 'left' ? -s.maxWidth * W * 0.5 : s.align === 'right' ? s.maxWidth * W * 0.5 - total : -total / 2
     const y = top + lineH * (li + 0.5)
     lineWords.forEach((lw, k) => {
-      const isActive = wi === active
+      const word = words[wi]
+      const isActive = cap.mode === 'karaoke' && wi === active
       const cx = x + widths[k] / 2
       ctx.save()
       ctx.translate(cx, y)
       if (isActive) ctx.scale(1.08, 1.08)
+      if (cap.mode === 'build' && word) ctx.globalAlpha *= clamp((local - word.start) / Math.max(0.001, cap.fade ?? 0.11), 0, 1)
       ctx.textAlign = 'center'
       if (s.background) {
         ctx.fillStyle = s.background.color
         roundRectPath(ctx, -widths[k] / 2 - s.background.padding, -lineH / 2, widths[k] + s.background.padding * 2, lineH, s.background.radius)
         ctx.fill()
       }
-      applyShadow(ctx, s, pxScale)
-      if (s.stroke && s.stroke.width > 0) {
-        ctx.lineJoin = 'round'
-        ctx.lineWidth = s.stroke.width * 2
-        ctx.strokeStyle = s.stroke.color
-        ctx.strokeText(lw, 0, 0)
-        clearShadow(ctx)
-      }
-      ctx.fillStyle = isActive ? cap.highlightColor : s.color
-      ctx.fillText(lw, 0, 0)
+      paintText(ctx, lw, 0, 0, s, isActive ? cap.highlightColor : (word?.color ?? s.color), pxScale)
       ctx.restore()
       x += widths[k] + space
       wi++

@@ -489,6 +489,7 @@ function CaptionsTab(): ReactNode {
           <option value="karaoke">Phrase, spoken word highlighted</option>
           <option value="phrase">Phrase</option>
           <option value="word">One word at a time</option>
+          <option value="build">Words fade in and stay</option>
         </select>
       </div>
       <button type="button" className="btn primary" disabled={!speech || listening} onClick={generate}>
