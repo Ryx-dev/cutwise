@@ -7,6 +7,7 @@ AI video editor. Desktop app built with Electron 45 and React 19, with an AI cha
 - Timeline editing, components, captions and animation
 - Media import and silence removal using ffmpeg/ffprobe
 - Local Whisper transcription
+- Mimic: copies the editing of a finished video (cuts, zooms, captions, flashes, sound) as a style, puts it on your footage and compares the two side by side
 - MCP support for Claude Code and Antigravity (ACP)
 - Unit tests for ops, validation, media parsing and the audio graph
 
