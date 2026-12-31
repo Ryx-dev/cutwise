@@ -1,12 +1,14 @@
 // Electron utilityProcess entry: measures videos frame by frame. Runs apart from the main process because it keeps
 // a processor core busy for several seconds; the main process stops it by ending the process.
 import { spawn } from 'node:child_process'
+import { STEREO } from '../shared/audio-graph.ts'
 import type { Face, Look, Measured, Studied } from '../shared/measured.ts'
 import { BandFinder, CaptionMeter } from './caption-measure.ts'
 import { FACE_INPUT, findFaces } from './faces.ts'
+import { colored, type Probed } from './media-parse.ts'
 import { detailOf, lookOf, median, middleLook, percentile, PictureMeter } from './style-measure.ts'
 
-interface Source {
+interface Source extends Pick<Probed, 'matrix' | 'hdr' | 'pixFmt'> {
   ffmpeg: string
   faceModel: string
   path: string
@@ -22,6 +24,11 @@ export type MeasureReply = { type: 'progress'; status: string; progress: number 
 
 const reply = (m: MeasureReply): void => process.parentPort.postMessage(m)
 const even = (v: number): number => Math.max(2, Math.round(v / 2) * 2)
+/** A small copy in the colors that the preview shows. */
+const copy = (s: Source, w: number, h: number): string => {
+  const scale = `scale=${w}:${h}:flags=area`
+  return s.hdr ? colored(scale, s, 'bt709', 'tv') : `${scale}:in_color_matrix=${s.matrix ?? 'auto'}`
+}
 
 process.parentPort.on('message', (e) => {
   const job = e.data as MeasureJob
@@ -74,7 +81,7 @@ async function sound(s: Source, from = 0, to = s.duration): Promise<Measured['so
   const levels: number[] = []
   const log = await decode(
     s.ffmpeg,
-    ['-ss', String(from), '-t', String(to - from), '-i', s.path, '-map', '0:a:0', '-af', 'ebur128=peak=true', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'],
+    ['-ss', String(from), '-t', String(to - from), '-i', s.path, '-map', '0:a:0', '-af', `${STEREO},ebur128=peak=true`, '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'],
     [RATE / 5], // 100 ms
     (_, b) => {
       let sum = 0
@@ -113,7 +120,7 @@ async function measure(s: Source, rows?: [number, number]): Promise<Measured> {
     s.ffmpeg,
     [
       '-v', 'error', '-i', s.path, '-filter_complex',
-      `[0:v:0]split=4[a][b][c][d];[a]fps=${fps},scale=${small[0]}:${small[1]}:flags=area[p];[b]fps=8,scale=${mid[0]}:${mid[1]}:flags=area[q];[c]fps=3,scale=${face[0]}:${face[1]}:flags=area[r];[d]fps=1,crop=iw:ih*0.32:0:ih*0.12,scale=${fine[0]}:${fine[1]}:flags=area[s]`,
+      `[0:v:0]split=4[a][b][c][d];[a]fps=${fps},${copy(s, small[0], small[1])}[p];[b]fps=8,${copy(s, mid[0], mid[1])}[q];[c]fps=3,${copy(s, face[0], face[1])}[r];[d]fps=1,crop=iw:ih*0.32:0:ih*0.12,${copy(s, fine[0], fine[1])}[s]`,
       '-map', '[p]', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
       '-map', '[q]', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:3',
       '-map', '[r]', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:4',
@@ -133,21 +140,23 @@ async function measure(s: Source, rows?: [number, number]): Promise<Measured> {
 
   // second look: the rows with the captions, larger and every frame
   reply({ type: 'progress', status: 'Reading the captions', progress: 0.5 })
-  const band = rows ? { top: rows[0], bottom: rows[1], letters: rows[1] - rows[0] } : finder.band()
   let captions: Measured['captions'] = null
-  if (band) {
-    const top = even(Math.max(0, band.top - band.letters * 1.3) * s.height)
-    const high = even(Math.min(s.height - top, (band.bottom + band.letters * 1.3) * s.height - top))
+  const places = finder.bands(rows)
+  for (const [k, band] of places.entries()) {
+    if (captions) break
+    // with room for a second row
+    const top = even(Math.max(0, band.top - band.letters * 1.8) * s.height)
+    const high = even(Math.min(s.height - top, (band.bottom + band.letters * 1.8) * s.height - top))
     const scale = Math.min(1, 540 / s.width)
     const w = even(s.width * scale)
     const h = even(high * scale)
     const meter = new CaptionMeter(w, h, fps, band.letters * s.height * scale)
     let n = 0
-    await decode(s.ffmpeg, ['-v', 'error', '-i', s.path, '-map', '0:v:0', '-vf', `fps=${fps},crop=iw:${high}:0:${top},scale=${w}:${h}:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], [w * h * 3], (_, b) => {
+    await decode(s.ffmpeg, ['-v', 'error', '-i', s.path, '-map', '0:v:0', '-vf', `fps=${fps},crop=iw:${high}:0:${top},${copy(s, w, h)}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], [w * h * 3], (_, b) => {
       meter.push(b)
-      if (++n % fps === 0) reply({ type: 'progress', status: 'Reading the captions', progress: 0.5 + Math.min(0.3, (0.3 * n) / fps / s.duration) })
+      if (++n % fps === 0) reply({ type: 'progress', status: 'Reading the captions', progress: 0.5 + (0.3 * (k + Math.min(1, n / fps / s.duration))) / places.length })
     })
-    captions = meter.facts(top / s.height, high / h / s.height)
+    captions = meter.facts(top / s.height, high / h / s.height, !!rows)
   }
 
   reply({ type: 'progress', status: 'Following the zooms', progress: 0.8 })
@@ -203,7 +212,7 @@ async function study(s: Source, parts: [number, number][]): Promise<Studied> {
       s.ffmpeg,
       [
         '-v', 'error', '-ss', String(from), '-t', String(to - from), '-i', s.path, '-filter_complex',
-        `[0:v:0]split[a][b];[a]fps=${RATE}:round=up,scale=${w}:${h}:flags=area[p];[b]fps=1:round=up,scale=${wide}:${HIGH}:flags=area[q]`,
+        `[0:v:0]split[a][b];[a]fps=${RATE}:round=up,${copy(s, w, h)}[p];[b]fps=1:round=up,${copy(s, wide, HIGH)}[q]`,
         '-map', '[p]', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
         '-map', '[q]', '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:3'
       ],

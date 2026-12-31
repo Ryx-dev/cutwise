@@ -290,6 +290,7 @@ export const TOOLS: ToolDef[] = [
       {
         id: str('Style id'),
         changes: { type: 'object', description: 'Fields to replace, nested as mimic_styles shows them; lists are replaced whole. captions.size follows the measured letter height when you change the font.' },
+        rows: { type: 'array', items: { type: 'number' }, maxItems: 2, description: 'Top and bottom (0..1) of the captions, when they were not found or something else was measured: the style takes its caption numbers from there, before the changes' },
         samples: { type: 'array', items: obj({ t: num('Second at which the caption is at rest'), text: str('What it reads, exactly') }, ['t', 'text']), maxItems: 4, description: 'Captions to compare' }
       },
       ['id', 'changes']

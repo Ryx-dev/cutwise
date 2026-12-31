@@ -32,12 +32,14 @@
 .mm-job {
   display: flex;
   gap: 10px;
+}
+[data-clicked] .mm-job {
   transition:
     opacity 0.2s ease,
     transform 0.2s var(--ease-out);
 }
 @starting-style {
-  .mm-job {
+  [data-clicked] .mm-job {
     opacity: 0;
     transform: translateY(-6px);
   }
@@ -196,6 +198,15 @@
   padding: 8px 2px 12px 12px;
   background: var(--panel);
 }
+/* what scrolls under it fades out; above the note of the style this is only the gap */
+.mm-use::before {
+  content: '';
+  position: absolute;
+  inset: -12px 0 auto;
+  height: 12px;
+  background: linear-gradient(to top, var(--panel), transparent);
+  pointer-events: none;
+}
 .mm-use .lp-note {
   overflow-wrap: anywhere;
 }
@@ -249,7 +260,7 @@
   margin: 0;
 }
 .mm-videos figcaption {
-  max-width: 230px;
+  contain: inline-size; /* a long name does not widen the video */
   margin-bottom: 6px;
   overflow: hidden;
   color: var(--text-2);
@@ -260,8 +271,9 @@
 }
 .mm-videos video {
   display: block;
-  height: min(400px, calc(100vh - 300px));
-  max-width: 340px;
+  /* as large as the window allows, in its own shape before it has loaded */
+  width: min(270px, var(--ratio) * min(400px, 100vh - 300px));
+  aspect-ratio: var(--ratio);
   border-radius: var(--radius-sm);
   background: #000;
 }

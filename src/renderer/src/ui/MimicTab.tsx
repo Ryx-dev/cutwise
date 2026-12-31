@@ -1,29 +1,39 @@
 // Mimic: copy the editing of a finished video into a style, put a style on your own footage, and compare the two.
-import { memo, useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { ArrowLeft, Check, Ellipsis, Link, LoaderCircle, Pause, Play, Plus, TriangleAlert } from 'lucide-react'
 import { mediaUrl } from '../../../shared/api.ts'
 import { newProject } from '../../../shared/defaults.ts'
 import type { Studied } from '../../../shared/measured.ts'
 import { MIMIC_PRESETS, type MimicStyle } from '../../../shared/mimic.ts'
-import { draftEdit, frameShots, placeEdit } from '../../../shared/mimic-edit.ts'
+import { draftEdit, frameShots, placeEdit, replacedBy } from '../../../shared/mimic-edit.ts'
 import { projectDuration } from '../../../shared/ops.ts'
 import type { Asset, Project } from '../../../shared/types.ts'
 import { chatState, sendChat, settingsState } from '../ai/chat.ts'
-import { applyStyle, checkEdit, deleteStyle, findStyle, fixMessage, footage, kitOf, learnFrom, mimicState, renameStyle, riseOf, stopChecking, stopLearning, tailorMessage, tryAgain, withFont, type LearnJob } from '../ai/mimic.ts'
+import { applyStyle, checkEdit, deleteStyle, fixMessage, footage, kitOf, learnFrom, mimicState, renameStyle, riseOf, stopChecking, stopLearning, tailorMessage, tryAgain, withFont, type LearnJob, type MimicState } from '../ai/mimic.ts'
 import { fileExists } from '../engine/media-pool.ts'
+import { pause } from '../engine/player.ts'
 import { renderFrame } from '../engine/render.ts'
-import { ask, attempt, errText, projectState, setUi, toast } from '../store.ts'
+import { ask, attempt, errText, projectState, setUi, timeState, toast, uiState } from '../store.ts'
 import { Dialog, IconButton, LinkForm, Slider, openMenu } from './common.tsx'
 import './mimic.css'
 
 const GONE = 'The video this style was learned from was moved or deleted. The style still works.'
 const still = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches
+const set = (patch: Partial<MimicState>): void => mimicState.set((s) => ({ ...s, ...patch }))
 
 export default function MimicTab(): ReactNode {
   const open = mimicState.use((s) => s.open)
   const own = mimicState.use((s) => s.own)
-  const style = [...own, ...MIMIC_PRESETS].find((s) => s.id === open)
-  return style ? <StyleView key={style.id} style={style} /> : <StyleList own={own} />
+  const compared = mimicState.use((s) => (s.comparing ? s.check?.styleId : undefined))
+  const find = (id?: string | null): MimicStyle | undefined => [...own, ...MIMIC_PRESETS].find((s) => s.id === id)
+  const style = find(open)
+  const other = find(compared) // deleted while its comparison was rendered: nothing to show
+  return (
+    <>
+      {style ? <StyleView key={style.id} style={style} /> : <StyleList own={own} />}
+      {other && <CompareDialog style={other} onClose={() => set({ comparing: false })} />}
+    </>
+  )
 }
 
 // ---------- pictures of a style ----------
@@ -170,8 +180,8 @@ const Screen = (o: { style: MimicStyle; playing: boolean; sound?: boolean }): Re
 
 // ---------- all styles ----------
 
-const openStyle = (id: string | null): void => mimicState.set((s) => ({ ...s, open: id }))
 let cameFrom = '' // the style that was just closed gets the focus back
+let hadFocus = false // the list, when a style took its place
 
 async function askDelete(style: MimicStyle): Promise<void> {
   if (!(await ask({ title: `Delete “${style.name}”?`, body: 'Edits you made with it stay as they are.', action: 'Delete', danger: true }))) return
@@ -194,7 +204,7 @@ const StyleTile = memo(function StyleTile({ style }: { style: MimicStyle }): Rea
       className="tile"
       title={style.about}
       autoFocus={style.id === cameFrom}
-      onClick={() => openStyle(style.id)}
+      onClick={() => set({ open: style.id })}
       onPointerEnter={() => setPlaying(!still())}
       onPointerLeave={() => setPlaying(false)}
       onContextMenu={style.builtin ? undefined : (e) => styleMenu(e, style)}
@@ -226,11 +236,25 @@ function Studying({ job }: { job: LearnJob }): ReactNode {
         )}
         <div className="row">
           {job.error && (
-            <button type="button" className="btn small" onClick={() => attempt(tryAgain)}>
+            <button
+              type="button"
+              className="btn small"
+              onClick={(e) => {
+                ;(e.currentTarget.nextElementSibling as HTMLElement).focus() // this one goes away
+                attempt(tryAgain)
+              }}
+            >
               Try again
             </button>
           )}
-          <button type="button" className={job.error ? 'btn ghost small' : 'btn small'} onClick={stopLearning}>
+          <button
+            type="button"
+            className={job.error ? 'btn ghost small' : 'btn small'}
+            onClick={(e) => {
+              e.currentTarget.closest('.mm-list')?.querySelector<HTMLElement>('.btn')?.focus()
+              stopLearning()
+            }}
+          >
             {job.error ? 'Close' : 'Stop'}
           </button>
         </div>
@@ -244,7 +268,12 @@ function StyleList({ own }: { own: MimicStyle[] }): ReactNode {
   const [link, setLink] = useState(false)
   const [dropping, setDropping] = useState(false)
   const studying = !!job && !job.error
-  useEffect(() => void (cameFrom = ''), [])
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    cameFrom = ''
+    const el = box.current!
+    return () => void (hadFocus = el.contains(document.activeElement))
+  }, [])
   const pick = async (): Promise<void> => {
     const [path] = await window.api.openMediaDialog()
     if (path) await learnFrom(path)
@@ -257,16 +286,17 @@ function StyleList({ own }: { own: MimicStyle[] }): ReactNode {
     attempt(() => learnFrom(window.api.getPathForFile(file)))
   }
   return (
-    <div className={dropping ? 'mm-list dropping' : 'mm-list'} onDragOver={(e) => e.dataTransfer.types.includes('Files') && setDropping(true)} onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)} onDrop={drop}>
+    <div ref={box} className={dropping ? 'mm-list dropping' : 'mm-list'} onDragOver={(e) => e.dataTransfer.types.includes('Files') && setDropping(true)} onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)} onDrop={drop}>
       <div className="lp-top">
         <div className="row">
-          <button type="button" className="btn grow" onClick={() => attempt(pick)} disabled={studying}>
+          {/* aria-disabled: the button that was pressed keeps the focus */}
+          <button type="button" className="btn grow" aria-disabled={studying} onClick={() => studying || attempt(pick)}>
             <Plus size={16} />
             Copy a video’s style
           </button>
-          <IconButton icon={Link} label="Copy from a link" aria-pressed={link} disabled={studying} onClick={() => setLink(!link)} />
+          <IconButton icon={Link} label="Copy from a link" aria-pressed={link && !studying} aria-disabled={studying} onClick={() => studying || setLink(!link)} />
         </div>
-        {link && (
+        {link && !studying && (
           <LinkForm
             label="Link to a finished video"
             button="Copy"
@@ -306,25 +336,39 @@ function StyleList({ own }: { own: MimicStyle[] }): ReactNode {
 
 // ---------- one style ----------
 
-const CAPTIONS: Record<MimicStyle['captions']['mode'], string> = { word: 'One word at a time', build: 'Lines, word by word', phrase: 'Whole lines' }
+const CAPTIONS: Record<MimicStyle['captions']['mode'], string> = { word: 'One word at a time', build: 'Lines, word by word', phrase: 'Whole lines', none: 'None' }
 const num = (v: number): string => v.toLocaleString(undefined, { maximumFractionDigits: 2 })
 const span = ([a, b]: [number, number]): string => (num(a) === num(b) ? num(a) : a < 0 ? `${num(a)} to ${num(b)}` : `${num(a)}–${num(b)}`)
 
 function StyleView({ style }: { style: MimicStyle }): ReactNode {
   const [playing, setPlaying] = useState(false)
-  const [tailor, setTailor] = useState(true)
-  const [comparing, setComparing] = useState(false)
+  const head = useRef<HTMLDivElement>(null)
+  const tailor = mimicState.use((s) => s.tailor)
   const asset = projectState.use(footage)
   const used = projectState.use((p) => p.mimic?.edit.style === style.id)
+  const loses = projectState.use((p) => {
+    const goes = replacedBy(p, [], [])
+    return !!asset && p.clips.some((x) => goes(x) && x.assetId !== asset.id && !p.mimic?.clips.includes(x.id))
+  })
+  const rolling = timeState.use((s) => s.playing)
   const applying = mimicState.use((s) => s.applying)
   const checking = mimicState.use((s) => s.checking)
   const chatting = chatState.use((c) => c.busy)
   const agent = settingsState.use((s) => (s?.provider === 'agy' ? 'Antigravity' : 'Claude'))
   const { captions: c, flashes, canvas } = style
+  const inks = c.mode === 'none' ? [] : [...new Set([c.color, ...c.colors, ...c.accents.map((a) => a.color)])].slice(0, 5)
+  // the focus moves along when it was in the list, not when a study ends while somebody types elsewhere
+  useLayoutEffect(() => {
+    if (hadFocus) head.current!.querySelector('button')!.focus()
+    hadFocus = false
+  }, [])
+  useEffect(() => {
+    if (rolling) setPlaying(false) // one sound at a time
+  }, [rolling])
 
   const use = async (): Promise<void> => {
     await applyStyle({ style: style.id }, true)
-    if (!tailor || chatState.get().busy) return toast(`${style.name} is on your video`)
+    if (!mimicState.get().tailor || chatState.get().busy) return toast(`${style.name} is on your video`)
     setUi({ chatOpen: true })
     await sendChat(tailorMessage(style))
   }
@@ -337,16 +381,18 @@ function StyleView({ style }: { style: MimicStyle }): ReactNode {
         if (errText(e) === 'cancelled') return
         throw e
       }
-    setComparing(true)
+    if (!projectState.get().mimic) return // undone in the meantime
+    set({ comparing: true })
+    if (uiState.get().leftTab !== 'mimic') toast('The comparison is ready in Mimic')
   }
   const back = (): void => {
     cameFrom = style.id
-    openStyle(null)
+    set({ open: null })
   }
   return (
     <div className="mm-view">
-      <div className="lp-top mm-head">
-        <IconButton icon={ArrowLeft} label="All styles" className="small" autoFocus onClick={back} />
+      <div className="lp-top mm-head" ref={head}>
+        <IconButton icon={ArrowLeft} label="All styles" className="small" onClick={back} />
         {style.builtin ? (
           <h2>{style.name}</h2>
         ) : (
@@ -372,7 +418,7 @@ function StyleView({ style }: { style: MimicStyle }): ReactNode {
       </div>
 
       <div className="mm-about">
-        <button type="button" className="mm-screen" style={{ aspectRatio: `${canvas.width} / ${canvas.height}`, width: canvas.width > canvas.height ? '100%' : undefined }} aria-label={playing ? 'Stop' : `Play ${style.source ? 'the original' : 'a sample'}`} onClick={() => setPlaying(!playing)}>
+        <button type="button" className="mm-screen" style={{ aspectRatio: `${canvas.width} / ${canvas.height}`, width: canvas.width > canvas.height ? '100%' : undefined }} aria-label={playing ? 'Stop' : `Play ${style.source ? 'the original' : 'a sample'}`} onClick={() => (pause(), setPlaying(!playing))}>
           <Screen style={style} playing={playing} sound />
           {!playing && (
             <span className="mm-play">
@@ -387,12 +433,17 @@ function StyleView({ style }: { style: MimicStyle }): ReactNode {
           <dd>every {num(style.cuts.every)}&nbsp;s</dd>
           <dt>Captions</dt>
           <dd>{CAPTIONS[c.mode]}</dd>
-          <dt>Colors</dt>
-          <dd className="mm-dots">
-            {[...new Set([c.color, ...c.colors, ...c.accents.map((a) => a.color)])].slice(0, 5).map((color) => (
-              <i key={color} style={{ background: color }} title={color} />
-            ))}
-          </dd>
+          {inks.length > 0 && (
+            <>
+              <dt>Colors</dt>
+              <dd className="mm-dots">
+                {inks.map((color) => (
+                  <i key={color} style={{ background: color }} title={color} />
+                ))}
+                <span className="sr-only">{inks.join(', ')}</span>
+              </dd>
+            </>
+          )}
           <dt>Flashes</dt>
           <dd className="mm-dots">
             {flashes.map((f) => (
@@ -404,33 +455,35 @@ function StyleView({ style }: { style: MimicStyle }): ReactNode {
       </div>
       <p className="lp-note">{style.about}</p>
 
-      <label className="mm-check">
-        <input type="checkbox" name="tailor" checked={tailor && !chatting} disabled={chatting} onChange={(e) => setTailor(e.target.checked)} />
-        <span>
-          Let {agent} tailor it
-          <small>{chatting ? 'The chat is busy, so you get the quick draft.' : 'Best moment, framing, words and flashes, in the chat'}</small>
-        </span>
-      </label>
       <div className="mm-use">
-        <p className="lp-note">{asset ? `Cuts ${asset.name} into a new edit. Ctrl+Z undoes it.` : 'Put the video you want to edit on the timeline first.'}</p>
-        <button type="button" className="btn primary" disabled={!asset || applying !== null} onClick={() => attempt(use)}>
+        <label className="mm-check">
+          <input type="checkbox" name="tailor" checked={tailor && !chatting} disabled={chatting} onChange={(e) => set({ tailor: e.target.checked })} />
+          <span>
+            Let {agent} tailor it
+            <small>{chatting ? 'The chat is busy, so you get the quick draft.' : 'Best moment, framing, words and flashes, in the chat'}</small>
+          </span>
+        </label>
+        <p className="lp-note">{!asset ? 'Put the video you want to edit on the timeline first.' : `Cuts ${asset.name} into a new edit${loses ? ', which replaces the main track and all captions' : ''}. Ctrl+Z undoes it.`}</p>
+        <button type="button" className="btn primary" aria-disabled={!asset || applying !== null} onClick={() => asset && applying === null && attempt(use)}>
           {applying !== null && <LoaderCircle size={16} className="spin" />}
           {applying !== null ? `${applying}…` : 'Use style'}
         </button>
-        {used && checking !== null && (
+        <p role="status" className="sr-only">
+          {applying?.replace(/ \d+%$/, '')}
+        </p>
+        {checking !== null && (
           <div className="row num">
             <progress className="export-progress" aria-label="Comparing" value={checking} max={1} />
             {Math.floor(checking * 100)}%
           </div>
         )}
         {/* one button starts and stops, so it keeps the focus; the second click of a double click does not stop it */}
-        {used && (
-          <button type="button" className="btn" disabled={applying !== null} onClick={(e) => (checking === null ? attempt(compare) : e.detail < 2 && stopChecking())}>
+        {(used || checking !== null) && (
+          <button type="button" className="btn" aria-disabled={applying !== null} onClick={(e) => (applying !== null ? undefined : checking === null ? attempt(compare) : e.detail < 2 && stopChecking())}>
             {checking === null ? 'Compare with the style' : 'Stop comparing'}
           </button>
         )}
       </div>
-      {comparing && <CompareDialog onClose={() => setComparing(false)} />}
     </div>
   )
 }
@@ -472,21 +525,21 @@ function Transport({ videos }: { videos: () => HTMLVideoElement[] }): ReactNode 
   )
 }
 
-function CompareDialog({ onClose }: { onClose: () => void }): ReactNode {
+function CompareDialog({ style, onClose }: { style: MimicStyle; onClose: () => void }): ReactNode {
   const check = mimicState.use((s) => s.check)!
-  const style = findStyle(check.styleId)
   const [reference, setReference] = useState(style.playable ?? style.source)
   const [hear, setHear] = useState<'style' | 'yours'>('yours')
-  const [loaded, setLoaded] = useState(0) // the slider learns the length when the videos have loaded
+  const [, setLoaded] = useState(0) // the slider learns the length when the videos have loaded
   const box = useRef<HTMLDivElement>(null)
   const chatting = chatState.use((c) => c.busy)
   const agent = settingsState.use((s) => (s?.provider === 'agy' ? 'Antigravity' : 'Claude'))
+  useEffect(pause, []) // one sound at a time
   useEffect(() => {
     if (!style.source) kitOf(style.id).then((k) => k.example && setReference(k.example), () => undefined)
   }, [style])
   const off = check.rows.filter((r) => !r.ok).length
   const video = (who: 'style' | 'yours', src: string, label: string): ReactNode => (
-    <figure>
+    <figure style={{ '--ratio': style.canvas.width / style.canvas.height } as CSSProperties}>
       <figcaption>{label}</figcaption>
       <video src={src} muted={hear !== who} preload="auto" playsInline onLoadedMetadata={() => setLoaded((n) => n + 1)} onError={() => who === 'style' && setReference(undefined)} />
     </figure>
@@ -520,7 +573,7 @@ function CompareDialog({ onClose }: { onClose: () => void }): ReactNode {
             {reference && video('style', mediaUrl(reference), style.name)}
             {video('yours', `${mediaUrl(check.file)}?v=${check.at}`, 'Your edit')}
           </div>
-          <Transport key={loaded} videos={() => [...(box.current?.querySelectorAll('video') ?? [])]} />
+          <Transport videos={() => [...(box.current?.querySelectorAll('video') ?? [])]} />
           {reference && (
             <div className="choice" role="group" aria-label="Sound">
               <button type="button" aria-pressed={hear === 'style'} onClick={() => setHear('style')}>

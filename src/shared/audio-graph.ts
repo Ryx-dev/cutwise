@@ -41,6 +41,8 @@ export function keyframeExpr(kfs: Keyframe[]): string {
   return `if(lt(t,${n(k[0].t)}),${n(k[0].v)},${e})`
 }
 
+/** Mono goes to both speakers at full level, as in the preview (a plain upmix is 3 dB quieter). */
+export const STEREO = 'aformat=channel_layouts=mono|stereo,pan=stereo|FL=FL+FC|FR=FR+FC'
 const RATE = 48000
 const samples = (t: number): number => Math.max(0, Math.round(t * RATE))
 // a file is read by one decoder unless its clips are further apart than this (seconds)
@@ -74,8 +76,7 @@ export function buildAudioMix(inputs: AudioMixInput[], firstIndex: number, total
         source.set(u, { label: `s${k}_${j}`, from: g.from })
         return `[s${k}_${j}]`
       })
-      // mono goes to both speakers at full level, as in the preview (a plain upmix is 3 dB quieter)
-      chains.push(`[${firstIndex + k}:a]aformat=channel_layouts=mono|stereo,pan=stereo|FL=FL+FC|FR=FR+FC,aresample=${RATE}:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=${outs.length}${outs.join('')}`)
+      chains.push(`[${firstIndex + k}:a]${STEREO},aresample=${RATE}:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=${outs.length}${outs.join('')}`)
       k++
     }
   }

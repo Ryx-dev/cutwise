@@ -20,6 +20,10 @@ test('words are written the way the style writes them', () => {
   assert.equal(spell('well,', deagzzz.captions), 'WELL')
   assert.equal(spell('done.', deagzzz.captions), 'DONE')
   assert.equal(spell('fucking', mania.captions), 'F*CKING')
+  // what is inside a number or a name stays, and a swear is one only at the start of a word
+  const kept = ['3.5', '10,000', '7:30', '24/7', '$5', 'C++', '#1', 'I’m', 'Yamashita', 'Scunthorpe', 'Dickens', 'cocktail']
+  assert.deepEqual(kept.map((w) => spell(`“${w},”`, deagzzz.captions)), kept.map((w) => w.toUpperCase()))
+  assert.deepEqual(['10,000!', '7:30?', 'bullshit', 'bitch.'].map((w) => spell(w, deagzzz.captions)), ['10,000!', '7:30?', 'BULLSH*T', 'B*TCH'])
 })
 
 test('the draft starts on the first word, cuts on words and flashes on key words', () => {
@@ -97,7 +101,7 @@ test('an edit becomes ordinary clips, the picture always covers the frame, and a
   assert.deepEqual(order.slice(-4), ['Captions', 'Flashes', 'Layout', mainTrack(p).name])
   assert.equal(order.length, 5)
   const caps = p.clips.find((c) => c.type === 'captions')!.captions!
-  assert.deepEqual(caps.segments.map((s) => [s.text, s.words![0].color, +(s.end - s.start).toFixed(3)]), [['BRO!', '#faff0a', 1.2], ['NO', '#16fffb', 1.2]])
+  assert.deepEqual(caps.segments.map((s) => [s.text, s.words![0].color, +(s.end - s.start).toFixed(3)]), [['BRO!', undefined, 1.2], ['NO', '#16fffb', 1.2]], 'the first speaker has the color of the captions, which stays one setting')
   const again = placeEdit(p, mania, { ...edit, shots: edit.shots.slice(0, 1), words: [], flashes: [] }, ctx, first.ids)
   assert.deepEqual(p.clips.map((c) => c.id).sort(), [title.id, ...again.ids].sort())
   assert.equal(p.tracks.filter((t) => t.kind === 'visual').length, 2)
@@ -146,7 +150,49 @@ test('the frozen ending holds the last picture and carries the line', () => {
   assert.ok(Math.abs(still.start - 3) < 1e-6 && Math.abs(clipEnd(still) - 5.2) < 1e-6)
   assert.equal(p.clips.find((c) => c.type === 'text')!.text, '*LOST IT*')
   const [line] = p.clips.find((c) => c.type === 'captions')!.captions!.segments
-  assert.deepEqual(line.words!.map((w) => [w.text, w.color]), [['NO', '#fb1504'], ['WAY', '#fbf8fa']])
+  assert.deepEqual(line.words!.map((w) => [w.text, w.color]), [['NO', '#fb1504'], ['WAY', undefined]])
+})
+
+test('the frozen ending fills the frame after a wide shot, and at the very end of the footage', () => {
+  const p = newProject()
+  p.assets.push(asset)
+  const edit: MimicEdit = { style: 'deagzzz', assetId: 'a1', shots: [{ in: 1, out: 2, x: 0.3, y: 0.4, w: 0.2 }, { in: 58, out: 60, x: 0.5, y: 0.4, layout: 'wide' }], words: [], flashes: [] }
+  const { ids } = placeEdit(p, deagzzz, edit, ctx, [])
+  const still = p.clips.find((c) => c.freeze)!
+  assert.deepEqual([still.start, still.duration, still.srcIn, still.trackId], [3, 2.2, 59.94, mainTrack(p).id])
+  assert.deepEqual([still.fit, still.transform.scale, still.transform.x], ['cover', 1, 0.5], 'neither the box nor the pose of the shot before')
+  placeEdit(p, deagzzz, { ...edit, shots: [{ in: 1, out: 2, layout: 'split', panels: [{ x: 0.2, y: 0.4, w: 0.25 }, { x: 0.8, y: 0.4, w: 0.25 }] }] }, ctx, ids)
+  const half = p.clips.find((c) => c.freeze)!
+  assert.ok(half.transform.x > 0.6 && half.transform.scale === 1, `the person of the upper half: ${half.transform.x}`)
+})
+
+test('a moment that is shown twice has its word and its flash twice', () => {
+  const p = newProject()
+  p.assets.push(asset)
+  const edit: MimicEdit = { style: mania.id, assetId: 'a1', shots: [{ in: 5, out: 6 }, { in: 1, out: 3 }, { in: 4.5, out: 6 }].map((s) => ({ ...s, x: 0.5, y: 0.4, w: 0.2 })), words: [{ t: 5.2, text: 'MARRIED!' }, { t: 0.95, text: 'I' }], flashes: [{ t: 5.2, color: 'green' }, { t: 5.99, color: 'red' }] }
+  const { lost } = placeEdit(p, mania, edit, ctx, [])
+  const starts = (name: string): number[] => p.clips.filter((c) => c.name.startsWith(name)).map((c) => +c.start.toFixed(2)).sort((a, b) => a - b)
+  assert.deepEqual(lost, [])
+  const caps = p.clips.find((c) => c.type === 'captions')!
+  assert.deepEqual(caps.captions!.segments.map((s) => [s.text, +(caps.start + s.start).toFixed(2)]), [['MARRIED!', 0.2], ['I', 1], ['MARRIED!', 3.7]])
+  assert.deepEqual(starts('green flash'), [0.2, 3.7])
+  assert.deepEqual(starts('red flash'), [0.98, 4.4], 'one in the last moment comes early enough to be seen')
+  assert.ok(Math.abs(projectDuration(p) - 4.5) < 1e-6)
+})
+
+test('a style without captions places none and is not judged by them', () => {
+  const quiet = changeStyle(mania, { captions: { mode: 'none' } })
+  const e = draftEdit(quiet, 'a1', 60, say('no way this is my wife', 1, 0.6))
+  assert.ok(e.shots.length > 0 && e.flashes.length > 1)
+  assert.deepEqual(e.words, [])
+  const p = newProject()
+  p.assets.push(asset)
+  frameShots(e, quiet, ctx.assets, ctx.seen)
+  placeEdit(p, quiet, { ...e, words: [{ t: 1, text: 'NO' }] }, ctx, [])
+  assert.ok(!p.clips.some((c) => c.type === 'captions'))
+  const m = { duration: 12, shots: [], flashes: [], captions: null, look: seen.look, detail: 0.32, sound: null } as unknown as Measured
+  assert.ok(!compareStyle(quiet, m).some((x) => /[Cc]aption|Letter|pop/.test(x.name)))
+  assert.ok(compareStyle(mania, m).some((x) => x.name === 'Letter height' && x.got === null && !x.ok))
 })
 
 test('lines break after a question, at a new speaker and when they are full', () => {
@@ -161,14 +207,16 @@ test('a style learned from measurements compares equal to its own video and unli
     duration: 12, width: 1080, height: 1920, fps: 60,
     shots: Array.from({ length: 12 }, (_, i) => ({ start: i, end: i + 1, punch: i % 2 ? 1.25 : 0.82, drift: 0.03 })),
     flashes: [{ t: 0.02, peak: 0.12, gone: 0.4, gain: [2, 2, 2], color: 'white' }, { t: 5, peak: 0.1, gone: 0.4, gain: [1.4, 0.15, 0.3], color: 'red' }],
-    captions: { shown: Array.from({ length: 30 }, (_, i) => ({ start: i * 0.4, end: i * 0.4 + 0.4, x: 0.5, y: 0.5, width: 0.3, letters: 0.0463, color: '#f6fb12', grows: [] })), colors: [{ color: '#f6fb12', share: 0.8 }, { color: '#fafafa', share: 0.2 }], x: 0.5, y: 0.5, letters: 0.0463, widest: 0.6, pop: [0.73, 1.23, 1], outline: 0.1 },
+    captions: { shown: Array.from({ length: 30 }, (_, i) => ({ start: i * 0.4, end: i * 0.4 + 0.4, x: 0.5, y: 0.5, width: 0.3, letters: 0.0463, count: 5, color: '#f6fb12', grows: [] })), colors: [{ color: '#f6fb12', share: 0.8 }, { color: '#fafafa', share: 0.2 }], x: 0.5, y: 0.5, letters: 0.0463, widest: 0.6, pop: [0.73, 1.23, 1], outline: 0.1 },
     face: { x: 0.5, y: 0.42, width: 0.5, shown: 1 }, look: { black: 0.04, white: 0.9, saturation: 0.4 }, detail: 0.34, sound: { lufs: -13.5, peak: -1, gaps: -11 }
   }
   const s = styleFrom(m, say('no way', 5, 0.4), { id: 'x', name: 'X', capital: () => 0.7 })
   assert.equal(s.captions.mode, 'word')
   assert.equal(Math.round(s.captions.size), 127)
   assert.equal(s.captions.color, '#f6fb12')
-  assert.deepEqual([s.captions.width, styleFrom({ ...m, captions: { ...m.captions!, pop: [], shown: m.captions!.shown.filter((_, i) => i % 4 === 0) } }, [], { id: 'z', name: 'Z', capital: () => 0.7 }).captions.width], [0.92, 0.62], 'lines wrap where those of the video do, single words need no limit')
+  // lines are told from words by their letters, even when they pop like words do; they wrap where those of the video do
+  const lines = styleFrom({ ...m, captions: { ...m.captions!, shown: m.captions!.shown.map((x) => ({ ...x, count: 13 })) } }, [], { id: 'z', name: 'Z', capital: () => 0.7 }).captions
+  assert.deepEqual([s.captions.width, s.captions.words, lines.mode, lines.width, lines.words], [0.92, 1, 'phrase', 0.62, 3])
   assert.deepEqual([s.punch.in, s.punch.out, s.opener?.flash], [1.25, 0.82, 'white'])
   assert.deepEqual(s.flashes[1], { name: 'red', color: '#ff1b37', strength: 1.4, mode: 'light', rise: 0.1, fall: 0.3, words: ['NO'], sound: 'red_hit' })
   assert.ok(compareStyle(s, m).every((x) => x.ok))
@@ -176,6 +224,7 @@ test('a style learned from measurements compares equal to its own video and unli
   assert.deepEqual(compareStyle(s, calm).filter((x) => !x.ok).map((x) => x.name), ['Framing changes a minute', 'Usual shot', 'Punch in', 'Punch out', 'Loudness'])
   assert.deepEqual(Object.keys(targetOf(statsOf(m))).length, 15)
   assert.deepEqual([s.look.sharpen, styleFrom({ ...m, detail: 0.31 }, [], { id: 'y', name: 'Y', capital: () => 0.7 }).look.sharpen], [0.63, 0], 'a crisp video asks for sharpening, a soft one does not')
+  assert.equal(styleFrom({ ...m, captions: null }, [], { id: 'n', name: 'N', capital: () => 0.7 }).captions.mode, 'none')
   // a range ends where the number itself does
   assert.deepEqual([s.target.blank, s.target.white], [[0, 12], [81, 99]])
   assert.deepEqual(targetOf({ blank: 95, lufs: -13.5 }), { blank: [57, 100], lufs: [-14.5, -12.5] })
@@ -227,6 +276,11 @@ test('changes to a style are checked and merged', () => {
   assert.throws(() => changeStyle(mania, { captions: { size: 'big' } }), /captions\.size must be a number/)
   assert.throws(() => changeStyle(mania, { captions: { color: 'yellow' } }), /hex color/)
   assert.throws(() => changeStyle(mania, { flashes: [] }), /opener\.flash must be the name of a flash/)
+  // what no edit can be made with
+  assert.throws(() => changeStyle(mania, { captions: { size: 0 } }), /captions\.size must be 8 to 600/)
+  assert.throws(() => changeStyle(mania, { captions: { pop: [1, 50] } }), /captions\.pop must be 0\.05 to 5/)
+  assert.throws(() => changeStyle(mania, { flashes: [{ name: 'red', sound: 'explosion' }] }), /flashes\[0\]\.sound must be null or one of: red_hit/)
+  assert.deepEqual(changeStyle(mania, { flashes: [{ name: 'red', sound: 'white_hit' }, { name: 'white', sound: null }] }).flashes.map((f) => f.sound), ['white_hit', null])
 })
 
 test('a shot frames a person, not a carving that looks like a face now and then', () => {

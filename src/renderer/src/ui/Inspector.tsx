@@ -956,7 +956,11 @@ function retext(s: CaptionSegment, text: string): void {
     return
   }
   const step = (s.end - s.start) / Math.max(1, tokens.length)
-  s.words = tokens.map((w, i) => ({ start: ops.round(s.start + i * step), end: ops.round(s.start + (i + 1) * step), text: w }))
+  const old = s.words ?? []
+  s.words = tokens.map((w, i) => {
+    const color = (old.length === 1 ? old[0] : old.find((o) => o.text === w))?.color
+    return { start: ops.round(s.start + i * step), end: ops.round(s.start + (i + 1) * step), text: w, ...(color && { color }) }
+  })
 }
 
 const CaptionRow = memo(function CaptionRow({ clipId, offset, seg, i }: { clipId: string; offset: number; seg: CaptionSegment; i: number }): ReactNode {

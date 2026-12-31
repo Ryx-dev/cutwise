@@ -237,6 +237,15 @@ export function svgSize(text: string): { width: number; height: number } {
   return { width: Math.round(width), height: Math.round(height) }
 }
 
+/** Add a word of the speech model. "10,000", "7:30" and "T-shirt" come in two pieces, the second without a space before it. */
+export function addPiece(words: TranscriptWord[], raw: string, start: number, end: number): void {
+  const last = words.at(-1)
+  if (last && start - last.end < 0.3 && /^([.,:/]\d|-\p{L}|[%+])/u.test(raw)) {
+    last.text += raw.trim()
+    last.end = Math.max(last.end, end)
+  } else words.push({ start, end, text: raw.trim() })
+}
+
 /** Group words into caption-sized segments: split at sentence ends, pauses > 0.7 s, or > 14 words. */
 export function wordsToSegments(words: TranscriptWord[], sep = ' '): TranscriptSegment[] {
   const segments: TranscriptSegment[] = []

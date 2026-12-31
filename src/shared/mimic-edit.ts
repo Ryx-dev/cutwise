@@ -52,18 +52,20 @@ export const plain = (s: string): string => s.toUpperCase().replace(/[^\p{L}\p{N
 
 // ---------- draft ----------
 
-const SWEAR = /(fuck|shit|bitch|asshole|dumbass|cunt|dick|pussy|whore|slut)/i
+/** At the start of a word: Yamashita, Scunthorpe and Dickens are fine. */
+const SWEAR = /\b(?:mother|bull|horse|dip)?(fuck|shit|bitch|asshole|dumbass|cunt|dick(?!en|in|ie|er|son)|pussy|whore|slut)/i
 
 /** A spoken word the way the style writes it. */
 export function spell(word: string, s: MimicStyle['captions']): string {
   let t = word.trim()
   if (s.marks !== 'all') {
     const end = t.endsWith('...') ? '...' : /\?\W*$/.test(t) ? '?' : /!\W*$/.test(t) ? '!' : /\.\W*$/.test(t) && s.marks === 'shout' ? '!' : ''
-    t = t.replace(/[^\p{L}\p{N}'’$%&-]/gu, '') + (s.marks === 'none' && end !== '!' ? '' : end)
+    // 3.5, 10,000, 7:30 and 24/7 keep what is inside them
+    t = t.replace(/(?![.,:/]\d)[^\p{L}\p{M}\p{N}\p{Sc}'’%&+#@-]/gu, '') + (s.marks === 'none' && end !== '!' ? '' : end)
   }
   const bad = SWEAR.exec(t)
   if (bad) {
-    const vowel = bad.index + Math.max(1, bad[0].search(/[aeiou]/i))
+    const vowel = bad.index + bad[0].length - bad[1].length + bad[1].search(/[aeiou]/i)
     t = `${t.slice(0, vowel)}*${t.slice(vowel + 1)}`
   }
   return s.upper ? t.toUpperCase() : t
@@ -170,7 +172,7 @@ export function draftEdit(style: MimicStyle, assetId: string, duration: number, 
     const f = style.flashes.find((x) => w.text.split(' ').some((p) => x.words.includes(plain(p))))
     if (f && w.t - (flashes[flashes.length - 1]?.t ?? -99) >= style.flashGap) flashes.push({ t: w.t, color: f.name })
   }
-  return { style: style.id, assetId, shots, words: said, flashes }
+  return { style: style.id, assetId, shots, words: c.mode === 'none' ? [] : said, flashes }
 }
 
 // ---------- framing ----------
@@ -296,12 +298,20 @@ export function gradeFor({ look: from, detail }: Pick<Studied, 'look' | 'detail'
   return { brightness: r(clamp(slope / contrast, 0.75, 1.3), 2), contrast: r(contrast, 2), saturation: r(clamp(to.saturation / Math.max(0.05, from.saturation), 0.9, 1.2), 2), sharpen: r(clamp(to.sharpen + (CRISP.plain - detail) / CRISP.sharpened, 0, 1), 2) }
 }
 
-/** Time on the new timeline of a moment of the footage, or null when no shot shows it. */
-function timeline(edit: MimicEdit, starts: number[]): (t: number, assetId?: string) => number | null {
+/** Times on the new timeline of a moment of the footage, one for each shot that shows it. */
+function timeline(edit: MimicEdit, starts: number[]): (t: number, assetId?: string) => number[] {
   return (t, assetId = edit.assetId) => {
-    const i = edit.shots.findIndex((s) => (s.assetId ?? edit.assetId) === assetId && t >= s.in - 0.06 && t < s.out)
-    return i < 0 ? null : starts[i] + Math.max(0, t - edit.shots[i].in)
+    const within = (early: number): number[] => edit.shots.flatMap((s, i) => ((s.assetId ?? edit.assetId) === assetId && t >= s.in - early && t < s.out ? [starts[i] + Math.max(0, t - s.in)] : []))
+    const shown = within(0)
+    // a shot may start a moment after its first word
+    return shown.length ? shown : within(0.06)
   }
+}
+
+/** The footage is cut anew: what showed it before goes, and captions that no longer fit. Titles, music and the like stay. */
+export function replacedBy(p: Project, footage: string[], old: string[]): (c: Clip) => boolean {
+  const main = ops.mainTrack(p).id
+  return (c) => old.includes(c.id) || c.trackId === main || c.type === 'captions' || (!!c.assetId && footage.includes(c.assetId))
 }
 
 /** Tracks a mimic makes; empty ones from the last time are removed. */
@@ -310,16 +320,13 @@ const PUNCH_FRAMES = [0, 1, 2, 3, 4, 6, 8, 11].map((f) => f / 11)
 
 /** Replace what the last mimic put on the timeline (`old`) by this edit. Returns the new clips and what could not be placed. */
 export function placeEdit(p: Project, style: MimicStyle, edit: MimicEdit, ctx: PlaceContext, old: string[]): { ids: string[]; lost: string[] } {
-  const gone = new Set(old)
-  p.clips = p.clips.filter((c) => !gone.has(c.id))
+  const main = ops.mainTrack(p)
+  const goes = replacedBy(p, [edit.assetId, ...edit.shots.map((s) => s.assetId ?? edit.assetId)], old)
+  p.clips = p.clips.filter((c) => !goes(c))
+  p.tracks = p.tracks.filter((t) => t.id === main.id || p.clips.some((c) => c.trackId === t.id) || !LAYERS.includes(t.name))
   p.width = style.canvas.width
   p.height = style.canvas.height
   p.fps = style.canvas.fps
-  const main = ops.mainTrack(p)
-  // the footage is cut anew: what showed it before goes, and captions that no longer fit. Titles, music and the like stay
-  const used = new Set([edit.assetId, ...edit.shots.map((s) => s.assetId ?? edit.assetId)])
-  p.clips = p.clips.filter((c) => c.trackId !== main.id && c.type !== 'captions' && !(c.assetId && used.has(c.assetId)))
-  p.tracks = p.tracks.filter((t) => t.id === main.id || p.clips.some((c) => c.trackId === t.id) || !LAYERS.includes(t.name))
   const W = p.width
   const H = p.height
   // on a frame, in the full milliseconds that clips are stored in: shots must meet exactly, or one leaves the track
@@ -349,6 +356,7 @@ export function placeEdit(p: Project, style: MimicStyle, edit: MimicEdit, ctx: P
   main.volume = r(clamp(Math.max(0, ...edit.shots.map(loud)) / 2, 1, 2))
   let second = '' // track above the main one, for the box of a wide shot and the lower half of a split one
   const above = (): string => (second ||= layer('visual', 'Layout'))
+  let from: Clip | undefined // the last shot on the main track
 
   edit.shots.forEach((s, i) => {
     const id = s.assetId ?? edit.assetId
@@ -359,7 +367,7 @@ export function placeEdit(p: Project, style: MimicStyle, edit: MimicEdit, ctx: P
     const look = ctx.seen[id] ? gradeFor(ctx.seen[id], style.look) : {}
     const volume = r(clamp(loud(s) / main.volume, 0, 2))
     const aspect = asset.width / asset.height
-    const clip = add(ops.addMediaClip(p, asset, base))
+    const clip = (from = add(ops.addMediaClip(p, asset, base)))
     const enter = s.enter ? { animIn: { type: s.enter, duration: Math.min(0.3, duration / 2) } } : {}
     Object.assign(clip, { filters: { ...look }, volume, ...enter })
 
@@ -417,14 +425,16 @@ export function placeEdit(p: Project, style: MimicStyle, edit: MimicEdit, ctx: P
   })
 
   const at = timeline(edit, starts)
+  // on a frame, and early enough to be seen: nothing that starts in the last moment makes the edit longer
+  const place = (t: number): number => Math.min(grid(t), Math.max(0, grid(total - 0.1)))
   const flashOf = (name: string): MimicFlash | undefined => style.flashes.find((f) => f.name === name)
 
   // light, above the picture and below the captions
   const hits = edit.flashes.flatMap((f) => {
-    const t = at(f.t, f.assetId)
+    const times = at(f.t, f.assetId)
     const kind = flashOf(f.color)
-    if (t === null || !kind) return lost.push(`flash ${f.color} at ${f.t}`), []
-    return [{ t: grid(t), kind, sound: f.sound === undefined ? kind.sound : f.sound }]
+    if (!times.length || !kind) return lost.push(`flash ${f.color} at ${f.t}`), []
+    return times.map((t) => ({ t: place(t), kind, sound: f.sound === undefined ? kind.sound : f.sound }))
   })
   const lanes = { Flashes: [] as string[], Hits: [] as string[] }
   /** Where a flash or its sound goes; what overlaps gets one more track of the same name. */
@@ -435,22 +445,29 @@ export function placeEdit(p: Project, style: MimicStyle, edit: MimicEdit, ctx: P
   }
   for (const x of hits) {
     const { name, color, strength, mode, rise, fall } = x.kind
-    add(ops.addGenericClip(p, 'component', { component: 'flash', props: { color, strength, rise, mode } }, { ...lane('Flashes', x.t, Math.min(rise + fall, Math.max(0.1, total + style.freeze - x.t))), name: `${name} flash` }))
+    add(ops.addGenericClip(p, 'component', { component: 'flash', props: { color, strength, rise, mode } }, { ...lane('Flashes', x.t, Math.min(rise + fall, total + style.freeze - x.t)), name: `${name} flash` }))
     const s = x.sound ? ctx.sounds[x.sound] : undefined
-    const room = total + style.freeze - x.t - 0.02 // a sound does not make the edit longer
-    if (!s || room < 0.05) continue
-    const clip = add(ops.addMediaClip(p, s.asset, { ...lane('Hits', x.t + 0.02, Math.min(s.asset.duration, 1.6, room)), name: s.asset.name }))
+    if (!s) continue
+    const clip = add(ops.addMediaClip(p, s.asset, { ...lane('Hits', x.t + 0.02, Math.min(s.asset.duration, 1.6, total + style.freeze - x.t - 0.02)), name: s.asset.name }))
     Object.assign(clip, { volume: r(clamp(s.volume, 0, 2)), fadeOut: Math.min(0.25, clip.duration / 3) })
   }
 
   // the last picture stands still, warm, with a line under it
-  if (style.freeze && edit.shots.length) {
+  if (style.freeze && from) {
     const last = edit.shots[edit.shots.length - 1]
-    const asset = ctx.assets[last.assetId ?? edit.assetId]
+    const id = last.assetId ?? edit.assetId
+    const asset = ctx.assets[id]
     const still = add(ops.addMediaClip(p, asset, { trackId: main.id, start: total, duration: style.freeze, srcIn: Math.max(0, last.out - 0.06), name: 'Frozen ending' }))
-    const from = p.clips.find((c) => c.trackId === main.id && Math.abs(ops.clipEnd(c) - total) < 0.02 && c !== still)
-    const pose = from ? { x: ops.round(lastOf(from, 'x'), 4), y: ops.round(lastOf(from, 'y'), 4), scale: ops.round(lastOf(from, 'scale'), 4) } : { x: 0.5, y: 0.5, scale: 1 }
-    Object.assign(still, { freeze: true, muted: true, fit: 'cover', filters: { ...(from?.filters ?? {}), sepia: 0.35, contrast: 1.15, saturation: 1.1 }, transform: { ...still.transform, ...pose }, animIn: { type: 'blur', duration: 0.26 } })
+    let pose = { x: lastOf(from, 'x'), y: lastOf(from, 'y'), scale: lastOf(from, 'scale') }
+    if (last.layout === 'wide' || last.layout === 'split') {
+      // a box or two halves cannot be held as one picture: the same place, filling the frame
+      const { x = 0.5, y = 0.45 } = last.layout === 'split' ? (last.panels?.[0] ?? {}) : last
+      const c = cropAround(x, y, widest(asset, W / H), asset.width / asset.height, W / H, style.face.y)
+      pose = { x: 0.5 + (c.right - c.left) / 2 / (1 - c.left - c.right), y: 0.5 + (c.bottom - c.top) / 2 / (1 - c.top - c.bottom), scale: 1 }
+    }
+    const look = ctx.seen[id] ? gradeFor(ctx.seen[id], style.look) : {}
+    // a picture that stands still lasts longer than the footage that is left
+    Object.assign(still, { duration: style.freeze, freeze: true, muted: true, fit: 'cover', filters: { ...look, sepia: 0.35, contrast: 1.15, saturation: 1.1 }, transform: { ...still.transform, x: r(pose.x, 4), y: r(pose.y, 4), scale: r(pose.scale, 4) }, animIn: { type: 'blur', duration: 0.26 } })
     ops.setKeyframes(p, still.id, 'scale', [{ t: 0, v: pose.scale }, { t: style.freeze, v: r(pose.scale * 1.08, 4) }])
     if (edit.text) {
       const c = style.captions
@@ -460,11 +477,11 @@ export function placeEdit(p: Project, style: MimicStyle, edit: MimicEdit, ctx: P
   }
 
   const caps = segments(style, edit.words.flatMap((w) => {
-    const t = at(w.t, w.assetId)
-    if (t === null) return lost.push(`word "${w.text}" at ${w.t}`), []
-    return [{ ...w, t: grid(t) < 3 / p.fps ? 0 : grid(t) }]
+    const times = at(w.t, w.assetId)
+    if (!times.length) lost.push(`word "${w.text}" at ${w.t}`)
+    return times.map((t) => ({ ...w, t: grid(t) < 3 / p.fps ? 0 : place(t) }))
   }).sort((a, b) => a.t - b.t), total)
-  if (caps.length) {
+  if (caps.length && style.captions.mode !== 'none') {
     const start = caps[0].start
     const rel = (t: number): number => r(t - start)
     const c = add(
@@ -530,9 +547,11 @@ export function captionStyle(style: MimicStyle): Partial<ReturnType<typeof defau
 /** Words on the timeline to captions: single words that stay until the next, or lines of a few words. */
 export function segments(style: MimicStyle, words: EditWord[], total: number): CaptionSegment[] {
   const c = style.captions
-  const paint = (w: EditWord): string => {
+  /** Only a color that differs from the captions' own: that one stays a single setting of the clip. */
+  const paint = (w: EditWord): { color?: string } => {
     const key = c.accents.find((a) => w.text.split(' ').some((x) => a.words.includes(plain(x))))
-    return w.color ?? (w.who === 0 ? '#ffffff' : (key?.color ?? [c.color, ...c.colors][(w.who ?? 1) - 1] ?? c.color))
+    const color = w.color ?? (w.who === 0 ? '#ffffff' : (key?.color ?? [c.color, ...c.colors][(w.who ?? 1) - 1] ?? c.color))
+    return color === c.color ? {} : { color }
   }
   const groups: EditWord[][] = []
   for (const w of words) {
@@ -547,6 +566,6 @@ export function segments(style: MimicStyle, words: EditWord[], total: number): C
     const end = r(Math.max(start + 0.02, Math.min(groups[i + 1]?.[0].t ?? total, g[g.length - 1].t + 1.2, total)))
     // a building line needs one entry per drawn word
     const parts = c.mode === 'word' ? g.map((w) => ({ ...w })) : g.flatMap((w) => w.text.split(/\s+/).map((text) => ({ ...w, text })))
-    return { start, end, text: parts.map((w) => w.text).join(' '), words: parts.map((w, k) => ({ start: w.t, end: parts[k + 1]?.t ?? end, text: w.text, color: paint(w) })) }
+    return { start, end, text: parts.map((w) => w.text).join(' '), words: parts.map((w, k) => ({ start: w.t, end: parts[k + 1]?.t ?? end, text: w.text, ...paint(w) })) }
   })
 }

@@ -7,13 +7,14 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { MimicKit } from '../shared/api.ts'
+import { STEREO } from '../shared/audio-graph.ts'
 import type { Measured, Studied } from '../shared/measured.ts'
 import type { MimicStyle } from '../shared/mimic.ts'
 import { studySession, type AgentHost } from './agents/index.ts'
 import type { AgentSession } from './agents/common.ts'
 import { ffmpegPath, run } from './ffmpeg.ts'
 import { facts } from './media.ts'
-import { tail } from './media-parse.ts'
+import { jpegColors, tail } from './media-parse.ts'
 import type { MeasureJob, MeasureReply } from './measurer.ts'
 import { dataDir } from './settings.ts'
 
@@ -42,9 +43,9 @@ function measureOnce<T>(path: string, question: object, progress: (status: strin
         reject(new Error('cancelled')) // nothing happens when it has answered
       })
       facts(path)
-        .then((f) => {
-          if (f.kind !== 'video') throw new Error('This file has no moving picture.')
-          w.postMessage({ ffmpeg: ffmpegPath(), faceModel: join(resources(), 'yunet.onnx'), path, duration: f.duration, width: f.width, height: f.height, fps: f.fps || 30, hasAudio: f.hasAudio, ...question } as MeasureJob)
+        .then(({ kind, ...video }) => {
+          if (kind !== 'video') throw new Error('This file has no moving picture.')
+          w.postMessage({ ...video, ffmpeg: ffmpegPath(), faceModel: join(resources(), 'yunet.onnx'), path, ...question } as MeasureJob)
         })
         .catch((e) => {
           reject(e)
@@ -74,11 +75,13 @@ const pair = (v: unknown, name: string): [number, number] => {
 
 /** Frames of any video file as JPEG data URLs, exactly at these times. `rows`: only this strip of the picture. */
 async function frames(path: string, times: number[], width: number, rows?: [number, number]): Promise<string[]> {
-  const { duration } = await facts(path)
-  const crop = rows ? `crop=iw:ih*${(rows[1] - rows[0]).toFixed(4)}:0:ih*${rows[0].toFixed(4)},` : ''
+  const f = await facts(path)
+  const small = `${rows ? `crop=iw:ih*${(rows[1] - rows[0]).toFixed(4)}:0:ih*${rows[0].toFixed(4)},` : ''}${jpegColors(`scale=${width}:-2`, f)}`
   const one = async (t: number): Promise<string> => {
-    const at = Math.min(t, Math.max(0, duration - 0.05))
-    const r = await run(ffmpegPath(), ['-hide_banner', '-nostdin', '-v', 'error', '-ss', at.toFixed(4), '-i', path, '-map', '0:v:0', '-frames:v', '1', '-vf', `${crop}scale=${width}:-2`, '-q:v', '3', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'], { maxBytes: 32e6 })
+    const at = Math.min(t, Math.max(0, f.duration - 0.05))
+    const grab = (from: number, vf: string): ReturnType<typeof run> => run(ffmpegPath(), ['-hide_banner', '-nostdin', '-v', 'error', '-ss', from.toFixed(4), '-i', path, '-map', '0:v:0', '-frames:v', '1', '-vf', vf, '-q:v', '3', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'], { maxBytes: 32e6 })
+    let r = await grab(at, small)
+    if (r.code === 0 && !r.stdout.length) r = await grab(Math.max(0, at - 3), `${small},reverse`) // the sound is longer than the picture: its last frame
     if (r.code !== 0 || !r.stdout.length) throw new Error(`No picture at ${at.toFixed(2)} s: ${tail(r.stderr, 2)}`)
     return `data:image/jpeg;base64,${r.stdout.toString('base64')}`
   }
@@ -89,7 +92,7 @@ async function frames(path: string, times: number[], width: number, rows?: [numb
 
 /** Integrated loudness of a part of a file, null when it is silent. */
 async function loudness(path: string, from: number, seconds: number): Promise<number | null> {
-  const r = await run(ffmpegPath(), ['-hide_banner', '-nostdin', '-nostats', '-ss', String(from), '-t', String(seconds), '-i', path, '-map', '0:a:0', '-af', 'ebur128', '-f', 'null', '-'])
+  const r = await run(ffmpegPath(), ['-hide_banner', '-nostdin', '-nostats', '-ss', String(from), '-t', String(seconds), '-i', path, '-map', '0:a:0', '-af', `${STEREO},ebur128`, '-f', 'null', '-'])
   const v = Number(/I:\s+(-?[\d.]+) LUFS/.exec(r.stderr.slice(r.stderr.lastIndexOf('Summary')))?.[1] ?? NaN)
   return Number.isFinite(v) && v > -65 ? v : null
 }
@@ -190,7 +193,16 @@ export function registerMimicIpc(host: AgentHost, resourcesPath: string): void {
   ipcMain.handle('mimic:save', (_e, style: MimicStyle) => saveStyle(style))
   ipcMain.handle('mimic:delete', (_e, id: string) => rmSync(join(dataDir('styles'), `${goodId(id)}.json`), { force: true }))
   ipcMain.handle('mimic:kit', (_e, id: string) => kit(String(id)))
-  ipcMain.handle('mimic:checkPath', () => join(dataDir('cache'), 'mimic-check.mp4'))
+  ipcMain.handle('mimic:checkPath', (_e, keep?: string) => {
+    const dir = dataDir('cache')
+    for (const path of readdirSync(dir).filter((f) => f.startsWith('mimic-check')).map((f) => join(dir, f)))
+      try {
+        if (path !== keep) rmSync(path)
+      } catch {
+        // a player or the measuring still reads it, and Windows does not let go of such a file: next time
+      }
+    return join(dir, `mimic-check-${Date.now()}.mp4`)
+  })
   ipcMain.handle('mimic:claude', async (_e, prompt: string) => {
     session?.dispose()
     const mine = studySession(host, (e) => mine === session && send('mimic:event', e))

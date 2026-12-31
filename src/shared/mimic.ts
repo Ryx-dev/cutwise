@@ -34,7 +34,7 @@ export interface MimicStyle {
   sway?: { degrees: number; px: number; seconds: number }
   face: { y: number; width: number } // where faces sit in the frame and how wide they are, 0..1 of the frame
   captions: {
-    mode: 'word' | 'build' | 'phrase'
+    mode: 'word' | 'build' | 'phrase' | 'none'
     font: string
     weight: number
     italic: boolean
@@ -147,6 +147,9 @@ export const targetOf = (stats: Stats): MimicStyle['target'] =>
     })
   )
 
+/** What only a style with captions has. */
+const OF_CAPTIONS: StatName[] = ['captions', 'blank', 'captionY', 'letters', 'pop']
+
 export interface CompareRow {
   name: string
   unit: string
@@ -159,7 +162,7 @@ export function compareStyle(style: MimicStyle, m: Measured): CompareRow[] {
   const got = statsOf(m)
   return (Object.keys(STATS) as StatName[]).flatMap((k) => {
     const want = style.target[k]
-    if (!want) return []
+    if (!want || (style.captions.mode === 'none' && OF_CAPTIONS.includes(k))) return []
     const [name, unit, digits] = STATS[k]
     const [low, high] = want.map((x) => r(x, digits))
     const v = got[k] === undefined ? null : r(got[k], digits)
@@ -313,12 +316,13 @@ export function styleFrom(m: Measured, words: TranscriptWord[], o: { id: string;
   const s = statsOf(m)
   const c = m.captions
   const canvas = canvasOf(m)
-  const building = c ? c.shown.filter((x) => x.grows.length).length > c.shown.length * 0.4 : false
-  const mode = !c ? 'word' : building ? 'build' : c.pop.length || (s.captions ?? 0) > 1.6 ? 'word' : 'phrase'
   const font = o.font ?? 'Montserrat'
   const weight = o.weight ?? 900
   const spoken = (from: number, to: number): string[] => words.filter((w) => w.start >= from && w.start < to).map((w) => cap(w.text)).filter(Boolean)
-  const perCaption = c ? c.shown.map((x) => spoken(x.start - 0.06, x.end - 0.06).length) : []
+  // told by the letters: speech recognition hears too many words, or too few
+  const counts = (c?.shown ?? []).map((x) => x.count).sort((a, b) => a - b)
+  const building = c ? c.shown.filter((x) => x.grows.length).length > c.shown.length * 0.4 : false
+  const mode = !c ? 'none' : building ? 'build' : mid(counts) >= 7 ? 'phrase' : 'word'
   const inks = c ? c.colors.filter((x) => x.share >= 0.08) : []
   const loud = inks.filter((x) => !isWhite(x.color))
   // building lines are white with colored key words; single words have one color for every speaker
@@ -351,7 +355,7 @@ export function styleFrom(m: Measured, words: TranscriptWord[], o: { id: string;
       width: c && mode !== 'word' ? clamp(r(c.widest * 1.03, 2), 0.3, 0.92) : 0.92,
       upper: true,
       marks: 'loud',
-      words: mode === 'word' ? 1 : clamp(Math.max(2, Math.round(mid(perCaption.filter(Boolean)) * 1.4)), 2, 10),
+      words: mode === 'word' ? 1 : clamp(Math.round((counts[Math.floor(counts.length * 0.9)] ?? 0) / 4), 2, 10), // four letters are a usual word
       color: speakers[0]?.color ?? '#ffffff',
       colors: speakers.slice(1).map((x) => x.color),
       accents: accents.map((x) => ({ color: x.color, words: [] })),
@@ -386,6 +390,17 @@ export function styleFrom(m: Measured, words: TranscriptWord[], o: { id: string;
   }
 }
 
+/** What an edit can be made with. */
+const LIMITS: Record<string, [number, number]> = {
+  'canvas.width': [240, 4096], 'canvas.height': [240, 4096], 'canvas.fps': [10, 120], length: [1, 600],
+  'cuts.every': [0.2, 60], 'cuts.min': [0.1, 60], 'punch.in': [1, 3], 'punch.out': [0.3, 1], 'punch.seconds': [0.03, 2], drift: [0, 0.3],
+  'sway.degrees': [0, 15], 'sway.px': [0, 200], 'sway.seconds': [0.1, 20], 'face.y': [0, 1], 'face.width': [0.05, 1],
+  'captions.weight': [100, 900], 'captions.size': [8, 600], 'captions.spacing': [-50, 100], 'captions.y': [0, 1], 'captions.width': [0.1, 1], 'captions.words': [1, 20],
+  'captions.outline.width': [0, 60], 'captions.glow': [0, 200], 'captions.pop': [0.05, 5], 'captions.fade': [0, 3],
+  'flashes.strength': [0, 4], 'flashes.rise': [0, 1], 'flashes.fall': [0.02, 5], flashGap: [0, 60], freeze: [0, 10],
+  'look.black': [0, 1], 'look.white': [0, 1], 'look.saturation': [0, 1], 'look.sharpen': [0, 1], 'sound.lufs': [-40, -5], 'sound.music': [-60, 12]
+}
+
 /**
  * Put changes from Claude into a style. Only fields the style knows, only values of the right kind; a flash that is
  * named again keeps what is not mentioned. Throws with a sentence Claude can act on.
@@ -395,10 +410,14 @@ export function changeStyle(style: MimicStyle, changes: Record<string, unknown>)
   const model: Record<string, unknown> = { ...style, sway: style.sway ?? { degrees: 0.8, px: 12, seconds: 1 }, opener: style.opener ?? { flash: '', sound: null }, captions: { ...style.captions, outline: style.captions.outline ?? { color: '', width: 0, join: 'round' } } }
   const flash = { name: '', color: '#ffffff', strength: 1.5, mode: 'light', rise: 0.1, fall: 0.3, words: [] as string[], sound: null as string | null }
   const nullable = ['sway', 'opener', 'captions.outline', 'sound.music', 'opener.sound', 'flashes.sound']
-  const choices: Record<string, string[]> = { 'captions.mode': ['word', 'build', 'phrase'], 'captions.marks': ['all', 'shout', 'loud', 'none'], 'captions.outline.join': ['round', 'miter'], 'flashes.mode': ['light', 'cover', 'add', 'overlay'] }
+  const choices: Record<string, string[]> = { 'captions.mode': ['word', 'build', 'phrase', 'none'], 'captions.marks': ['all', 'shout', 'loud', 'none'], 'captions.outline.join': ['round', 'miter'], 'flashes.mode': ['light', 'cover', 'add', 'overlay'] }
+  const sounds = [...new Set([...MIMIC_SOUNDS, ...style.flashes.map((f) => f.sound), style.opener?.sound])].filter((x) => x)
   const put = (now: unknown, want: unknown, like: unknown, path: string): unknown => {
     const key = path.replace(/\[\d+\]/g, '')
     if (want === null && nullable.includes(key)) return null
+    const [low, high] = LIMITS[key] ?? [-Infinity, Infinity]
+    const outside = (x: unknown): boolean => typeof x === 'number' && (x < low || x > high)
+    if (Array.isArray(want) ? want.some(outside) : outside(want)) throw new Error(`${path} must be ${low} to ${high}.`)
     if (Array.isArray(like)) {
       if (!Array.isArray(want)) throw new Error(`${path} must be a list.`)
       if (key === 'flashes') return want.map((f, i) => put((now as MimicFlash[]).find((x) => x.name === f?.name) ?? flash, f, flash, `flashes[${i}]`))
@@ -420,6 +439,7 @@ export function changeStyle(style: MimicStyle, changes: Record<string, unknown>)
     }
     const kind = like === null ? (key === 'sound.music' ? 'number' : 'string') : typeof like
     if (typeof want !== kind || (kind === 'number' && !Number.isFinite(want))) throw new Error(`${path} must be a ${kind}.`)
+    if (/\.sound$/.test(key) && !sounds.includes(want as string)) throw new Error(`${path} must be null or one of: ${sounds.join(', ')}.`)
     if (choices[key] && !choices[key].includes(want as string)) throw new Error(`${path} must be one of: ${choices[key].join(', ')}.`)
     if (/(^|\.)color$/.test(key) && !/^#[0-9a-f]{6}$/i.test(want as string)) throw new Error(`${path} must be a hex color such as #ffe14d.`)
     return want

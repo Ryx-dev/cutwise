@@ -5,12 +5,12 @@ import { mediaUrl } from '../../../shared/api.ts'
 import { FONT_FAMILIES, defaultTextStyle, newProject, uid } from '../../../shared/defaults.ts'
 import type { Measured, Studied } from '../../../shared/measured.ts'
 import { MIMIC_PRESETS, changeStyle, compareStyle, styleFrom, type CompareRow, type MimicStyle } from '../../../shared/mimic.ts'
-import { bestPart, captionStyle, draftEdit, frameShots, placeEdit, snapWords, volumeFor, type MimicEdit } from '../../../shared/mimic-edit.ts'
+import { bestPart, captionStyle, draftEdit, frameShots, placeEdit, replacedBy, snapWords, volumeFor, type MimicEdit } from '../../../shared/mimic-edit.ts'
 import * as ops from '../../../shared/ops.ts'
 import type { AgentEvent, Asset, Project, ToolContent, TranscriptWord } from '../../../shared/types.ts'
 import { cancelExport, exportRunning, exportVideo } from '../engine/exporter.ts'
 import { renderFrame } from '../engine/render.ts'
-import { commit, errText, projectState, seek, slice } from '../store.ts'
+import { commit, errText, projectState, seek, slice, toast } from '../store.ts'
 import { ensureTranscript } from './tool-exec.ts'
 
 // ---------- state ----------
@@ -39,9 +39,11 @@ export interface MimicState {
   applying: string | null
   checking: number | null // progress 0..1
   check: CheckResult | null
+  comparing: boolean // the comparison is on screen
   open: string | null // style whose details show
+  tailor: boolean // the chat refines the quick draft
 }
-export const mimicState = slice<MimicState>({ own: [], job: null, applying: null, checking: null, check: null, open: null })
+export const mimicState = slice<MimicState>({ own: [], job: null, applying: null, checking: null, check: null, comparing: false, open: null, tailor: true })
 const set = (patch: Partial<MimicState>): void => mimicState.set((s) => ({ ...s, ...patch }))
 const setJob = (patch: Partial<LearnJob>): void => mimicState.set((s) => (s.job ? { ...s, job: { ...s.job, ...patch } } : s))
 
@@ -136,7 +138,7 @@ async function guessFonts(m: Measured, spoken: TranscriptWord[]): Promise<FontGu
   const said = spoken.map((w) => ({ start: w.start, text: w.text.toUpperCase().replace(/[^\p{L}\p{N}'-]/gu, '') })).filter((w) => w.text)
   const shown = c.shown.flatMap((s) => {
     if (s.end - s.start < 0.12 || Math.abs(s.letters / c.letters - 1) > 0.12) return []
-    const lines = s.grows.length > 0 // several words stand next to each other
+    const lines = s.grows.length > 0 || s.count > 9 // several words stand next to each other
     const near = said.filter((w) => w.start > s.start - 0.35 && w.start < s.end + (lines ? 0 : 0.2))
     const texts = near.flatMap((_, i) => (lines ? [1, 2, 3, 4] : [1]).filter((n) => i + n <= near.length).map((n) => near.slice(i, i + n).map((w) => w.text).join(' ')))
     return texts.length ? [{ ratio: (s.width * m.width) / (c.letters * m.height), texts: [...new Set(texts)] }] : []
@@ -163,7 +165,11 @@ async function guessFonts(m: Measured, spoken: TranscriptWord[]): Promise<FontGu
 const LONGEST = 180
 const FACES = 'Finding the faces'
 const MEASURED = 0.6 // progress of a job when the measuring is done
-const learned = new Map<string, { measured: Measured; words: TranscriptWord[] }>()
+interface Learned {
+  measured: Measured
+  words: TranscriptWord[]
+}
+const learned = new Map<string, Learned>()
 const words = (t: { segments: { words: TranscriptWord[] }[] } | null): TranscriptWord[] => (t?.segments ?? []).flatMap((s) => s.words)
 let run = 0 // the learning that counts; an older one was stopped
 
@@ -172,6 +178,20 @@ const fileName = (path: string): string => (path.split(/[\\/]/).pop() ?? path).r
 const styleName = (path: string): string => {
   const n = fileName(path).replace(/[-_.]+/g, ' ').trim().slice(0, 40)
   return n ? n[0].toUpperCase() + n.slice(1) : 'New style'
+}
+
+/** What was measured in the video of a style, after a restart once more. Null when that video is gone. */
+async function learnedFrom(style: MimicStyle): Promise<Learned | null> {
+  let known = learned.get(style.id) ?? null
+  if (!known && style.source)
+    try {
+      const measured = await window.api.mimicMeasure(style.source)
+      known = { measured, words: measured.sound ? await window.api.transcribe(style.source).then(words, () => []) : [] }
+      learned.set(style.id, known)
+    } catch (e) {
+      console.warn('no longer there', style.source, e)
+    }
+  return known
 }
 
 /** Measure a finished video, save its numbers as a style, and let Claude refine it. Errors end up in the job. */
@@ -201,7 +221,11 @@ async function learn(what: Pick<LearnJob, 'name' | 'path' | 'poster' | 'styleId'
       if (probe.duration > LONGEST) throw new Error(`Pick a finished video of up to ${LONGEST / 60} minutes. This one is ${Math.round(probe.duration / 60)} minutes long.`)
       setJob({ path, name: styleName(path) })
       void window.api.mimicFrames(path, [Math.min(1, probe.duration / 3)], 270).then(([poster]) => alive() && setJob({ poster }), () => undefined)
-      const speech = probe.hasAudio ? window.api.transcribe(path).then(words, () => []) : []
+      const deaf = (e: unknown): TranscriptWord[] => {
+        if (alive()) toast(`The style is learned without the speech. ${errText(e)}`, 'error')
+        return []
+      }
+      const speech = probe.hasAudio ? window.api.transcribe(path).then(words, deaf) : []
       const measured = await window.api.mimicMeasure(path)
       if (!alive()) return
       setJob({ status: 'Listening to the speech', progress: MEASURED })
@@ -211,11 +235,12 @@ async function learn(what: Pick<LearnJob, 'name' | 'path' | 'poster' | 'styleId'
       if (!alive()) return
     }
     setJob({ styleId: id, status: 'Claude is looking at the edit', progress: 0.62, claude: true })
-    const { measured, words: spoken } = learned.get(id)!
-    await window.api.mimicClaude(await studyMessage(findStyle(id), measured, spoken))
+    await window.api.mimicClaude(await studyMessage(findStyle(id), learned.get(id)!))
     if (!alive()) return
     if (claudeError) throw new Error(claudeError)
-    set({ job: null, open: id })
+    const done = id
+    mimicState.set((s) => ({ ...s, job: null, open: s.open ?? done })) // a style that is being looked at stays
+    toast(`The style “${findStyle(id).name}” is ready`)
   } catch (e) {
     if (alive()) setJob({ claude: false, error: id ? `Claude could not finish. The style is saved with the measured numbers. ${errText(e)}` : errText(e) })
   }
@@ -228,18 +253,24 @@ export function stopLearning(): void {
   set({ job: null })
 }
 
-async function firstDraft(path: string, playable: string | undefined, measured: Measured, spoken: TranscriptWord[]): Promise<MimicStyle> {
+/** The style as far as the numbers tell it, in the font that gives its captions their width. */
+async function draftOf({ measured, words: spoken }: Learned, o: { id: string; name: string; source?: string }): Promise<MimicStyle> {
   const [font] = await guessFonts(measured, spoken)
+  const style = styleFrom(measured, spoken, { ...o, font: font?.font, weight: font?.weight, capital: (f, w) => capitals(f, w).height })
+  if (font) style.captions.spacing = Math.round(font.spacing * style.captions.size)
+  return style
+}
+
+async function firstDraft(path: string, playable: string | undefined, measured: Measured, spoken: TranscriptWord[]): Promise<MimicStyle> {
   const name = styleName(path)
   const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'style'}-${uid('s').slice(2)}`
-  const style: MimicStyle = { ...styleFrom(measured, spoken, { id, name, source: path, font: font?.font, weight: font?.weight, capital: (f, w) => capitals(f, w).height }), playable }
-  if (font) style.captions.spacing = Math.round(font.spacing * style.captions.size)
+  learned.set(id, { measured, words: spoken })
+  const style: MimicStyle = { ...(await draftOf(learned.get(id)!, { id, name, source: path })), playable }
   // the picture of the style: a colored caption at rest, not too early
   const shown = measured.captions?.shown.filter((c) => c.end - c.start > 0.2) ?? []
   const best = shown.find((c) => c.start > 0.8 && c.width > 0.2 && c.color === style.captions.color) ?? shown[0]
   ;[style.poster] = await window.api.mimicFrames(path, [best ? best.end - 0.04 : Math.min(1, measured.duration / 3)], 360)
-  style.about = [style.captions.mode === 'word' ? 'One word at a time' : style.captions.mode === 'build' ? 'Lines that build up word by word' : 'Whole lines', `${Math.round((measured.shots.length / measured.duration) * 60)} cuts and zooms a minute`, measured.flashes.length ? `${measured.flashes.length} flashes` : 'no flashes'].join(', ') + '.'
-  learned.set(id, { measured, words: spoken })
+  style.about = [{ word: 'One word at a time', build: 'Lines that build up word by word', phrase: 'Whole lines', none: 'No captions' }[style.captions.mode], `${Math.round((measured.shots.length / measured.duration) * 60)} cuts and zooms a minute`, measured.flashes.length ? `${measured.flashes.length} flashes` : 'no flashes'].join(', ') + '.'
   await store(style)
   return style
 }
@@ -250,6 +281,7 @@ async function store(style: MimicStyle): Promise<void> {
 }
 
 export async function deleteStyle(id: string): Promise<void> {
+  if (mimicState.get().job?.styleId === id) stopLearning()
   await window.api.mimicDelete(id)
   mimicState.set((s) => ({ ...s, own: s.own.filter((x) => x.id !== id), open: s.open === id ? null : s.open }))
 }
@@ -259,7 +291,8 @@ export async function renameStyle(id: string, name: string): Promise<void> {
 }
 
 const f2 = (v: number): string => v.toFixed(2)
-async function studyMessage(style: MimicStyle, m: Measured, spoken: TranscriptWord[]): Promise<string> {
+const captionList = (m: Measured): string => `Captions (start-end, color, width of the frame): ${m.captions?.shown.map((c) => `${f2(c.start)}-${f2(c.end)} ${c.color} ${Math.round(c.width * 100)}%`).join('; ')}`
+async function studyMessage(style: MimicStyle, { measured: m, words: spoken }: Learned): Promise<string> {
   const fonts = await guessFonts(m, spoken)
   const { poster: _p, notes: _n, about: _a, target: _t, ...numbers } = style
   return [
@@ -268,7 +301,7 @@ async function studyMessage(style: MimicStyle, m: Measured, spoken: TranscriptWo
     `${f2(m.duration)} s, ${m.width}x${m.height}, ${Math.round(m.fps)} fps.${m.sound ? ` ${m.sound.lufs} LUFS; between the words the sound falls by ${-m.sound.gaps} dB, so ${m.sound.gaps > -14 ? 'there is music or noise under the voice' : 'there is little under the voice'}.` : ' No sound.'}`,
     `Shots (start-end, punch = zoom in the first moments, 1 = none, drift = share per second):\n${m.shots.map((s) => `${f2(s.start)}-${f2(s.end)} ${s.punch} ${s.drift}`).join('\n')}`,
     `Flashes: ${m.flashes.map((f) => `${f2(f.t)} ${f.color} (peak +${f2(f.peak)}, gone +${f2(f.gone)}, red/green/blue x${f.gain.join('/')})`).join('; ') || 'none'}`,
-    m.captions ? `Captions (start-end, color, width of the frame): ${m.captions.shown.map((c) => `${f2(c.start)}-${f2(c.end)} ${c.color} ${Math.round(c.width * 100)}%`).join('; ')}` : 'Captions: none found. If there are some, call mimic_measure with rows.',
+    m.captions ? `${captionList(m)}. They stand at ${f2(m.captions.y)} of the height.` : 'Captions: none found. If there are some, call mimic_save with rows.',
     `Fonts to choose from: ${[...FONT_FAMILIES.filter((f) => f !== 'Segoe UI Emoji'), ...extraFonts].join(', ')} (weights: Montserrat 400-900, Poppins 600-900, the others one).${fonts.length ? ` By the width of the words alone the closest are ${fonts.slice(0, 3).map((f) => `${f.font} ${f.weight} (${f.fits} of ${f.of} captions fit, spacing ${Math.round(f.spacing * style.captions.size)} px)`).join(', ')}.` : ''}`,
     `Spoken: ${spoken.map((w) => `${w.text}@${f2(w.start)}`).join(' ') || 'nothing'}`,
     `The style so far, from the numbers alone:\n${JSON.stringify(numbers)}`
@@ -342,8 +375,9 @@ function sheet(cells: Cell[], cols: number): ToolContent {
 function captionPicture(style: MimicStyle, text: string, color: string, behind: HTMLImageElement, rows: [number, number], width: number): HTMLCanvasElement {
   const { width: W, height: H } = style.canvas
   const p: Project = { ...newProject(), ...style.canvas, clips: [], background: 'transparent' }
-  const parts = style.captions.mode === 'word' ? [text] : text.split(/\s+/)
-  const clip = ops.addGenericClip(p, 'captions', { captions: { segments: [{ start: 0, end: 5, text, words: parts.map((t) => ({ start: 0, end: 5, text: t, color })) }], preset: '', mode: style.captions.mode, style: defaultTextStyle(captionStyle(style)), highlightColor: color, pop: [] } }, { start: 0, duration: 5 })
+  const { mode } = style.captions
+  const parts = mode === 'word' ? [text] : text.split(/\s+/)
+  const clip = ops.addGenericClip(p, 'captions', { captions: { segments: [{ start: 0, end: 5, text, words: parts.map((t) => ({ start: 0, end: 5, text: t, color })) }], preset: '', mode: mode === 'none' ? 'word' : mode, style: defaultTextStyle(captionStyle(style)), highlightColor: color, pop: [] } }, { start: 0, duration: 5 })
   clip.transform.y = style.captions.y + riseOf(style) / H
   const full = document.createElement('canvas')
   const k = width / W
@@ -365,7 +399,7 @@ function captionPicture(style: MimicStyle, text: string, color: string, behind: 
 
 async function compareCaptions(style: MimicStyle, m: Measured, samples: { t: number; text: string }[]): Promise<ToolContent[]> {
   const c = m.captions
-  if (!c || !samples.length || !style.source) return []
+  if (!c || !samples.length || !style.source || style.captions.mode === 'none') return []
   const y = Math.max(0.1, c.y)
   const rows: [number, number] = [Math.max(0, y - c.letters * 1.7), Math.min(1, y + c.letters * 1.7)]
   const theirs = await Promise.all((await window.api.mimicFrames(style.source, samples.map((s) => s.t), 540, rows)).map(picture))
@@ -422,8 +456,9 @@ export async function applyStyle(req: ApplyRequest, fresh = false): Promise<{ ed
     const asset = req.assetId ? ops.getAsset(p0, req.assetId) : footage(p0)
     if (!asset) throw new Error('Put the video you want to edit on the timeline first.')
     if (asset.kind !== 'video') throw new Error(`${asset.name} is not a video.`)
-    const main = ops.mainTrack(p0).id
-    const held = p0.tracks.find((t) => t.locked && (t.id === main || p0.clips.some((c) => c.trackId === t.id && p0.mimic?.clips.includes(c.id))))
+    const goes = replacedBy(p0, [asset.id, ...(req.shots ?? []).flatMap((s) => s.assetId ?? [])], p0.mimic?.clips ?? [])
+    const main = ops.mainTrack(p0)
+    const held = p0.tracks.find((t) => t.locked && (t === main || p0.clips.some((c) => c.trackId === t.id && goes(c))))
     if (held) throw new Error(`Unlock the track “${held.name}” first. The style replaces what is on it.`)
     const study = (id: string, parts: [number, number][]): Promise<Studied> => {
       const a = ops.getAsset(p0, id)
@@ -485,8 +520,11 @@ export async function applyStyle(req: ApplyRequest, fresh = false): Promise<{ ed
     }
     let lost: string[] = []
     commit((p) => {
-      for (const id in assets) ops.getAsset(p, id) // this took a while: is the media still there?
-      p.assets.push(...structuredClone(added))
+      // this took a while, and the project may have changed: by undo, for example
+      const has = (a: Asset): boolean => p.assets.some((x) => x.id === a.id)
+      const gone = Object.values(assets).find((a) => !has(a))
+      if (gone) throw new Error(`“${gone.name}” is no longer in the project.`)
+      for (const { asset: a } of Object.values(sounds)) if (!has(a)) p.assets.push(structuredClone(a))
       const placed = placeEdit(p, style, edit, { assets, seen, sounds, volume, rise: riseOf(style) }, p.mimic?.clips ?? [])
       p.mimic = { edit, clips: placed.ids }
       lost = placed.lost
@@ -509,9 +547,10 @@ export async function checkEdit(): Promise<{ check: CheckResult; mine: Measured;
   const style = findStyle(p.mimic.edit.style)
   set({ checking: 0 })
   try {
-    const width = Math.min(540, p.width)
+    const width = Math.round(p.width * Math.min(1, 540 / Math.min(p.width, p.height)))
     stopCheck = cancelExport
-    const file = await exportVideo({ outPath: await window.api.mimicCheckPath(), replace: true, crf: 12, width, report: (j) => j.status === 'running' && set({ checking: j.progress * 0.7 }) })
+    const outPath = await window.api.mimicCheckPath(mimicState.get().check?.file) // the last one may be on screen
+    const file = await exportVideo({ outPath, replace: true, crf: 12, width, report: (j) => j.status === 'running' && set({ checking: j.progress * 0.7 }) })
     stopCheck = () => window.api.mimicCancel(file)
     set({ checking: 0.72 })
     const mine = await window.api.mimicMeasure(file)
@@ -592,21 +631,31 @@ export const MIMIC_HANDLERS: Record<string, (a: A) => Promise<ToolContent[]>> = 
 
   mimic_save: async (a) => {
     await loadMimic()
-    const old = findStyle(a.id)
+    let old = findStyle(a.id)
     if (old.builtin) throw new Error('The styles that come with Cutwise cannot be changed.')
-    const next = changeStyle(old, a.changes)
+    let known = await learnedFrom(old)
+    const rows = range(a)
+    if (rows) {
+      if (!known) throw new Error('The video of this style is gone, so its captions cannot be measured.')
+      const measured = await window.api.mimicMeasure(old.source!, rows)
+      if (!measured.captions) throw new Error('Nothing between these rows looks like captions.')
+      known = { ...known, measured }
+      const { captions, target } = await draftOf(known, old)
+      old = { ...old, captions, target }
+    }
+    const next = changeStyle(old, a.changes ?? {})
     const c = next.captions
     await document.fonts.load(`${c.weight} 40px "${c.font}"`, 'ABC').catch(() => undefined)
-    const known = [...FONT_FAMILIES, ...extraFonts]
-    if (!known.includes(c.font)) throw new Error(`captions.font must be one of: ${known.join(', ')}.`)
-    if (!learned.has(a.id) && old.source) learned.set(a.id, { measured: await window.api.mimicMeasure(old.source), words: [] })
-    const m = learned.get(a.id)?.measured
+    const fonts = [...FONT_FAMILIES, ...extraFonts]
+    if (!fonts.includes(c.font)) throw new Error(`captions.font must be one of: ${fonts.join(', ')}.`)
     // the letters keep their measured height in another font
-    if ((c.font !== old.captions.font || c.weight !== old.captions.weight) && a.changes.captions?.size === undefined) {
+    if ((c.font !== old.captions.font || c.weight !== old.captions.weight) && a.changes?.captions?.size === undefined) {
       c.size = ops.round((old.captions.size * capitals(old.captions.font, old.captions.weight).height) / capitals(c.font, c.weight).height, 1)
     }
     await store(next)
-    return [...text(`Saved ${next.id}. Caption size ${c.size} px.`), ...(m ? await compareCaptions(next, m, a.samples ?? []) : [])]
+    if (rows) learned.set(a.id, known!)
+    const now = rows ? `${captionList(known!.measured)}\nThe captions of the style now: ${JSON.stringify(c)}` : `Caption size ${c.size} px.`
+    return [...text(`Saved ${next.id}. ${now}`), ...(known ? await compareCaptions(next, known.measured, a.samples ?? []) : [])]
   },
 
   mimic_apply: async (a) => {

@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { env, pipeline, Tensor } from '@huggingface/transformers'
 import type { Transcript, TranscriptWord } from '../shared/types.ts'
-import { blockCuts, isSilent, wordsToSegments } from './media-parse.ts'
+import { addPiece, blockCuts, isSilent, wordsToSegments } from './media-parse.ts'
 
 export interface WorkerJob {
   id: string
@@ -72,7 +72,7 @@ async function handle(job: WorkerJob): Promise<void> {
         if (!text || start >= audio.length / SR || isSilent(audio, SR, start, end)) continue
         // and it can get stuck on a phrase, which then takes no time at all
         if (end - start < 0.03 && words.at(-1)?.text === text) continue
-        words.push({ start, end, text })
+        addPiece(words, c.text, start, end)
       }
     }
     progress('Transcribing', 1)

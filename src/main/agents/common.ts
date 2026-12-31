@@ -76,6 +76,7 @@ You are given measurements and the spoken words. Trust the measured times, zooms
 
 1. Look with mimic_frames: the first frames, four or more captions at rest (use rows to see only their strip, large), every flash color at its peak, frames across one punch zoom, every kind of layout, the last second.
 2. Find out:
+   - whether the captions are what was measured. A channel name or a title can be measured instead, and captions can be missed: then save with rows, and the style takes its caption numbers from there. A video without captions gets captions.mode none.
    - the caption font. Compare letter shapes (G, R, M, S, ?, !) with the fonts listed in the message and take the closest; then weight, outline, shadow, glow, spacing.
    - what each caption color means: a speaker, a mood, an action. Colors of speakers go to color and colors; colors of key words to accents, with words that set them off.
    - which words or moments set off which flash (words in capitals).

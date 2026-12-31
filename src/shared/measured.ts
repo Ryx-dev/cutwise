@@ -24,6 +24,7 @@ export interface CaptionShown {
   y: number
   width: number
   letters: number // height of a capital
+  count: number // letters that stand there at most
   color: string // #rrggbb
   /** Times at which more letters joined while the old ones stayed: words that build up a line. */
   grows: number[]

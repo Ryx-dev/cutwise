@@ -476,8 +476,13 @@ function drawCaptions(ctx: CanvasRenderingContext2D, c: Clip, local: number, W: 
   if (!seg) return
   const s = cap.style
   if (cap.mode === 'phrase') {
-    drawTextBlock(ctx, seg.text, s, W, pxScale)
-    return
+    const pop = cap.pop?.[Math.floor((local - seg.start) * 60 + 1e-3)] ?? 1
+    ctx.scale(pop, pop)
+    pxScale *= pop
+    if (s.background || !seg.words?.some((w) => w.color)) {
+      drawTextBlock(ctx, seg.text, s, W, pxScale)
+      return
+    }
   }
   const words = segmentWords(seg)
   let active = words.findIndex((w) => local >= w.start && local < w.end)
@@ -495,7 +500,7 @@ function drawCaptions(ctx: CanvasRenderingContext2D, c: Clip, local: number, W: 
     ctx.restore()
     return
   }
-  // karaoke: whole phrase, active word highlighted and slightly enlarged. build: words fade in and stay
+  // karaoke: whole phrase, active word highlighted and slightly enlarged. build: words fade in and stay. phrase: words have colors
   setupFont(ctx, s)
   const texts = words.map((w) => applyCase(w.text, s))
   const lines = (cap.mode === 'build' ? evenLines : wrapLines)(ctx, texts.join(' '), s.maxWidth * W)

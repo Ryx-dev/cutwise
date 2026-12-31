@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { blockCuts, isSilent, jpegColors, JpegSplitter, jpegEnd, matrixOf, parseRate, parseScenes, parseSilences, PngSplitter, proxyPlan, sanitizeName, svgSize, wordsToSegments, type Probed } from '../src/main/media-parse.ts'
+import { addPiece, blockCuts, isSilent, jpegColors, JpegSplitter, jpegEnd, matrixOf, parseRate, parseScenes, parseSilences, PngSplitter, proxyPlan, sanitizeName, svgSize, wordsToSegments, type Probed } from '../src/main/media-parse.ts'
 
 test('parseRate handles fractions, integers and junk', () => {
   assert.equal(parseRate('30000/1001'), 29.97)
@@ -113,6 +113,12 @@ test('wordsToSegments splits at sentence ends, long pauses and 14 words', () => 
   const many = Array.from({ length: 20 }, (_, i) => w(i * 0.3, `w${i}`))
   assert.deepEqual(wordsToSegments(many).map((s) => s.words.length), [14, 6])
   assert.equal(wordsToSegments([w(0, '日本'), w(0.3, '語。')], '')[0].text, '日本語。')
+})
+
+test('addPiece puts numbers and hyphenated words back together', () => {
+  const words: { start: number; end: number; text: string }[] = []
+  for (const raw of [' It', ' costs', ' 10', ',000', ' at', ' 7', ':30', ' up', ' 50', '%.', ' -5', ' T', '-shirt', '日本']) addPiece(words, raw, words.length * 0.3, words.length * 0.3 + 0.2)
+  assert.deepEqual(words.map((w) => w.text), ['It', 'costs', '10,000', 'at', '7:30', 'up', '50%.', '-5', 'T-shirt', '日本'])
 })
 
 test('blockCuts splits long audio near the quietest point and never leaves a sliver', () => {

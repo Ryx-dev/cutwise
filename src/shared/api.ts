@@ -88,7 +88,8 @@ export interface CutwiseApi {
   mimicSave(style: MimicStyle): Promise<void>
   mimicDelete(id: string): Promise<void>
   mimicKit(id: string): Promise<MimicKit>
-  mimicCheckPath(): Promise<string>
+  /** Where to render the next comparison; the files of older ones go, except `keep`. */
+  mimicCheckPath(keep?: string): Promise<string>
   /** Let Claude Code study a video; resolves when it has finished. */
   mimicClaude(prompt: string): Promise<void>
   /** Stop measuring this video; `study`: and Claude, who is looking at it. */
