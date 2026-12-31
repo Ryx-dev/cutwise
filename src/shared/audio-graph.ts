@@ -106,7 +106,9 @@ export function buildAudioMix(inputs: AudioMixInput[], firstIndex: number, total
     chains.push(`${segs.join('')}concat=n=${segs.length}:v=0:a=1${lead > 0 ? `,adelay=delays=${lead}S:all=1` : ''}[lane${li}]`)
     return `[lane${li}]`
   })
-  const tail = `apad,atrim=0:${n(total)}[aout]`
+  // what would clip is turned down for that moment; everything below full scale stays as it is. The silence at the end
+  // has a length: ffmpeg does not always end when it could go on forever (two clips of one file with different ends)
+  const tail = `alimiter=limit=1:attack=2:release=60:level=false:latency=true,atrim=0:${n(total)},apad=whole_dur=${n(total)}[aout]`
   const mix = laneLabels.length === 1 ? `${laneLabels[0]}${tail}` : `${laneLabels.join('')}amix=inputs=${laneLabels.length}:normalize=0:dropout_transition=0,${tail}`
   return { args, filter: [...chains, mix].join(';'), label: '[aout]' }
 }

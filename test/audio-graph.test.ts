@@ -65,7 +65,7 @@ const ffmpeg: string | null = createRequire(import.meta.url)('ffmpeg-static')
 
 test('ffmpeg: 300 cuts land on the exact sample, mono plays at full level, lanes mix', { skip: !ffmpeg || !existsSync(ffmpeg) }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'cutwise-mix-'))
-  const ff = (args: string[], maxBuffer = 1e6) => spawnSync(ffmpeg!, ['-hide_banner', '-v', 'error', '-y', ...args], { maxBuffer })
+  const ff = (args: string[], maxBuffer = 1e6) => spawnSync(ffmpeg!, ['-hide_banner', '-v', 'error', '-y', ...args], { maxBuffer, timeout: 20_000 })
   try {
     const mono = join(dir, 'mono.wav')
     const right = join(dir, 'right.wav')
@@ -110,6 +110,16 @@ test('ffmpeg: 300 cuts land on the exact sample, mono plays at full level, lanes
     assert.ok(Math.abs(peakL - 0.5) < 0.01, `left peak ${peakL}`) // a plain mono upmix would give 0.354
     assert.ok(Math.abs(peakR - 0.75) < 0.01, `right peak ${peakR}`) // burst + bed in phase
     assert.ok(bedEarly < 0.01 && bedLate > 0.2, `bed before 1 s: ${bedEarly}, after: ${bedLate}`)
+
+    // two clips of one file that end at different times: ffmpeg must end too. Together they are 2.5 times too loud,
+    // which is turned down instead of clipped; the second after it is untouched
+    const loud = buildAudioMix([clip({ path: right, srcIn: 0, start: 0, duration: 1, volume: 6 }), clip({ path: right, srcIn: 0, start: 0, duration: 2, volume: 4 })], 0, 2)
+    const both = ff([...loud.args, '-filter_complex', loud.filter, '-map', loud.label, '-f', 'f32le', '-c:a', 'pcm_f32le', 'pipe:1'], 4e6)
+    assert.equal(both.status, 0, `ended by itself: ${both.error?.message ?? both.stderr}`)
+    const x = new Float32Array(both.stdout.buffer, both.stdout.byteOffset, both.stdout.byteLength / 4)
+    const peak = (from: number, to: number): number => x.subarray(from * 96000, to * 96000).reduce((m, v) => Math.max(m, Math.abs(v)), 0)
+    assert.ok(peak(0, 1) <= 1.0001 && peak(0, 1) > 0.9, `loud part ${peak(0, 1)}`)
+    assert.ok(Math.abs(peak(1.5, 2) - 1) < 0.01, `rest ${peak(1.5, 2)}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
