@@ -163,6 +163,7 @@ async function guessFonts(m: Measured, spoken: TranscriptWord[]): Promise<FontGu
 // ---------- learning ----------
 
 const LONGEST = 180
+const SPEECH = 'Listening to the speech'
 const FACES = 'Finding the faces'
 const MEASURED = 0.6 // progress of a job when the measuring is done
 interface Learned {
@@ -228,7 +229,7 @@ async function learn(what: Pick<LearnJob, 'name' | 'path' | 'poster' | 'styleId'
       const speech = probe.hasAudio ? window.api.transcribe(path).then(words, deaf) : []
       const measured = await window.api.mimicMeasure(path)
       if (!alive()) return
-      setJob({ status: 'Listening to the speech', progress: MEASURED })
+      setJob({ status: SPEECH, progress: MEASURED })
       const spoken = await speech
       if (!alive()) return
       id = (await firstDraft(path, file.proxyPath ?? undefined, measured, spoken)).id
@@ -321,8 +322,12 @@ export function installMimicEvents(): () => void {
     }),
     // the speech model is downloaded the first time, which outlasts the measuring
     window.api.onTranscribeProgress((p) => {
-      const { job } = mimicState.get()
-      if (job && !job.claude && p.path === job.path && job.progress === MEASURED && p.progress !== 1) setJob({ status: p.status.startsWith('Loading') ? `${p.status} ${Math.round((p.progress ?? 0) * 100)}%` : 'Listening to the speech' })
+      const { job, applying } = mimicState.get()
+      if (p.progress === 1) return
+      const status = `${p.status.startsWith('Loading') ? p.status : SPEECH}${p.progress ? ` ${Math.round(p.progress * 100)}%` : ''}`
+      if (job && !job.claude && p.path === job.path) {
+        if (job.progress === MEASURED) setJob({ status })
+      } else if (applying && /^(Listening|Loading)/.test(applying)) set({ applying: status })
     }),
     window.api.onMimicEvent((e: AgentEvent) => {
       const job = mimicState.get().job
@@ -449,7 +454,7 @@ const merge = (parts: [number, number][]): [number, number][] => {
 /** Put a style on footage. Lists that are not given are drafted, or kept from the last time unless a `fresh` draft is wanted. */
 export async function applyStyle(req: ApplyRequest, fresh = false): Promise<{ edit: MimicEdit; lost: string[]; seen: Record<string, Studied> }> {
   if (mimicState.get().applying) throw new Error('A style is being applied. Wait for it to finish.')
-  set({ applying: 'Listening to the speech' })
+  set({ applying: SPEECH })
   try {
     const style = await withFont(findStyle(req.style))
     const p0 = projectState.get()

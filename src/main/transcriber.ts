@@ -25,17 +25,20 @@ interface GenerationConfig {
 
 interface Asr {
   (audio: Float32Array, opts: object): Promise<{ text: string; chunks?: { text: string; timestamp: [number, number | null] }[] }>
-  model: ((inputs: object) => Promise<{ logits: Tensor }>) & { generation_config?: GenerationConfig }
+  model: ((inputs: object) => Promise<{ logits: Tensor }>) & { generation_config?: GenerationConfig; generate(o: object): Promise<unknown> }
   processor: (audio: Float32Array) => Promise<{ input_features: Tensor }>
   dispose(): Promise<void>
 }
 
 const SR = 16000
+const WINDOW = 30 // seconds the model hears at once
+const STRIDE = 5 // seconds a window overlaps on each side
 const NO_SPACES = new Set(['zh', 'ja', 'th', 'lo', 'my', 'yue', 'bo'])
 const round3 = (v: number): number => Math.round(v * 1000) / 1000
 
 let asr: Asr | null = null
 let loadedModel = ''
+let heard = (): void => undefined // called after every window
 
 const reply = (m: WorkerReply): void => process.parentPort.postMessage(m)
 
@@ -56,11 +59,15 @@ async function handle(job: WorkerJob): Promise<void> {
     const words: TranscriptWord[] = []
     const cuts = blockCuts(audio, SR)
     for (let i = 0; i + 1 < cuts.length; i++) {
+      const length = cuts[i + 1] - cuts[i]
+      const windows = 1 + Math.ceil(Math.max(0, length / SR - WINDOW) / (WINDOW - 2 * STRIDE))
+      let n = 0
+      heard = () => progress('Transcribing', (cuts[i] + (length * ++n) / windows) / audio.length)
       progress('Transcribing', cuts[i] / audio.length)
       const out = await model(audio.subarray(cuts[i], cuts[i + 1]), {
         return_timestamps: 'word',
-        chunk_length_s: 30,
-        stride_length_s: 5,
+        chunk_length_s: WINDOW,
+        stride_length_s: STRIDE,
         ...(multilingual && language ? { language, task: 'transcribe' } : {})
       })
       const offset = cuts[i] / SR
@@ -106,6 +113,8 @@ async function load(job: WorkerJob, progress: (status: string, value?: number) =
       if (pct !== shown) progress('Loading speech model', (shown = pct) / 100)
     }
   })) as unknown as Asr
+  const generate = asr.model.generate.bind(asr.model)
+  asr.model.generate = (o) => generate(o).finally(() => heard())
   loadedModel = job.model
   return asr
 }
