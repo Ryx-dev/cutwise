@@ -190,7 +190,8 @@ async function importOne(source: string): Promise<ImportedSource> {
     const plan = proxyPlan(extname(path).toLowerCase(), p)
     return { source, path, proxyPath: plan ? await proxy(path, plan) : null, probe: p }
   } catch (e) {
-    return { source, error: e instanceof Error ? e.message : String(e) }
+    const error = e instanceof Error ? e.message : String(e)
+    return { source, error: /Invalid data found/.test(error) ? 'This file is damaged or is not a media file.' : error }
   }
 }
 
@@ -212,9 +213,10 @@ async function thumbnails(path: string, duration: number, count: number, height:
   const rate = count / Math.max(0.1, duration)
   // long files: decode keyframes only, otherwise the whole file is decoded for a handful of frames
   const fast = duration > 60 ? ['-skip_frame', 'nokey'] : []
+  // the first and the last keyframe stand in for what comes before and after them, instead of a shift and black frames
   const r = await run(
     ffmpegPath(),
-    ['-hide_banner', '-nostdin', '-v', 'error', ...fast, '-i', path, '-an', '-sn', '-dn', '-vf', `fps=${rate.toFixed(6)},${jpegColors(`scale=-2:${height}`, await facts(path))},tile=${count}x1`, '-frames:v', '1', '-q:v', '5', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'],
+    ['-hide_banner', '-nostdin', '-v', 'error', ...fast, '-i', path, '-an', '-sn', '-dn', '-vf', `fps=${rate.toFixed(6)}:start_time=0,tpad=stop=-1:stop_mode=clone,${jpegColors(`scale=-2:${height}`, await facts(path))},tile=${count}x1`, '-frames:v', '1', '-q:v', '5', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'],
     { maxBytes: 64e6 }
   )
   return r.code === 0 && r.stdout.length ? `data:image/jpeg;base64,${r.stdout.toString('base64')}` : null

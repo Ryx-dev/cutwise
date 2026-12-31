@@ -70,6 +70,8 @@ async function handle(job: WorkerJob): Promise<void> {
         const end = Math.max(start, round3(offset + (c.timestamp[1] ?? c.timestamp[0] + 0.3)))
         // Whisper hallucinates words ("you", "Thank you.") in silence and past the padded end of the audio
         if (!text || start >= audio.length / SR || isSilent(audio, SR, start, end)) continue
+        // and it can get stuck on a phrase, which then takes no time at all
+        if (end - start < 0.03 && words.at(-1)?.text === text) continue
         words.push({ start, end, text })
       }
     }
@@ -109,28 +111,35 @@ async function load(job: WorkerJob, progress: (status: string, value?: number) =
 }
 
 /**
- * Whisper language id from one decoder step on the loudest 30 s of the first 3 minutes.
+ * Whisper language id from one decoder step on each of the three loudest 30 s of the first 3 minutes, taken together:
+ * a few seconds of cheering or of another language can win one of them.
  * Without an explicit language, transformers.js transcribes multilingual models as English.
  */
 async function detectLanguage(model: Asr, audio: Float32Array): Promise<string | undefined> {
   const gc = model.model.generation_config
   if (!gc?.lang_to_id) return undefined
   const win = 30 * SR
-  let best = 0
-  let bestEnergy = -1
-  for (let s = 0; s < Math.min(audio.length, 6 * win); s += win) {
-    let e = 0
-    for (let i = s, end = Math.min(audio.length, s + win); i < end; i += 4) e += audio[i] * audio[i]
-    if (e > bestEnergy) [bestEnergy, best] = [e, s]
+  const parts: { at: number; energy: number }[] = []
+  for (let at = 0; at < Math.min(audio.length, 6 * win); at += win) {
+    let energy = 0
+    for (let i = at, end = Math.min(audio.length, at + win); i < end; i += 4) energy += audio[i] * audio[i]
+    parts.push({ at, energy })
   }
-  const { input_features } = await model.processor(audio.subarray(best, best + win))
-  const decoder_input_ids = new Tensor('int64', BigInt64Array.from([BigInt(gc.decoder_start_token_id)]), [1, 1])
-  const { logits } = await model.model({ input_features, decoder_input_ids })
-  const data = logits.data as Float32Array
-  const row = data.subarray(data.length - logits.dims[logits.dims.length - 1])
-  let lang = ''
-  let score = -Infinity
-  for (const [token, id] of Object.entries(gc.lang_to_id)) if (row[id] > score) [score, lang] = [row[id], token]
-  return lang.slice(2, -2) || undefined // '<|en|>' → 'en'
+  parts.sort((a, b) => b.energy - a.energy)
+  const langs = Object.entries(gc.lang_to_id)
+  const sums = langs.map(() => 0)
+  for (const { at, energy } of parts.slice(0, 3)) {
+    if (energy < parts[0].energy * 0.05) break // hardly any sound
+    const { input_features } = await model.processor(audio.subarray(at, at + win))
+    const decoder_input_ids = new Tensor('int64', BigInt64Array.from([BigInt(gc.decoder_start_token_id)]), [1, 1])
+    const { logits } = await model.model({ input_features, decoder_input_ids })
+    const data = logits.data as Float32Array
+    const row = data.subarray(data.length - logits.dims[logits.dims.length - 1])
+    const top = Math.max(...langs.map(([, id]) => row[id]))
+    const odds = langs.map(([, id]) => Math.exp(row[id] - top))
+    const all = odds.reduce((a, b) => a + b, 0)
+    odds.forEach((o, i) => (sums[i] += o / all))
+  }
+  return langs[sums.indexOf(Math.max(...sums))]?.[0].slice(2, -2) // '<|en|>' → 'en'
 }
 
