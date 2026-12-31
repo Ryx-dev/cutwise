@@ -683,6 +683,7 @@ const FILTER_ROWS: { key: keyof Filters; label: string; min: number; max: number
   { key: 'contrast', label: 'Contrast', min: 0, max: 2, step: 0.01, display: 100, unit: '%' },
   { key: 'saturation', label: 'Saturation', min: 0, max: 2, step: 0.01, display: 100, unit: '%' },
   { key: 'hue', label: 'Hue', min: -180, max: 180, step: 1, unit: '°' },
+  { key: 'sharpen', label: 'Sharpen', min: 0, max: 1, step: 0.01, display: 100, unit: '%' },
   { key: 'blur', label: 'Blur', min: 0, max: 40, step: 0.5, unit: ' px' },
   { key: 'grayscale', label: 'Grayscale', min: 0, max: 1, step: 0.01, display: 100, unit: '%' },
   { key: 'sepia', label: 'Sepia', min: 0, max: 1, step: 0.01, display: 100, unit: '%' },

@@ -164,7 +164,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'update_clips',
-    description: `Change properties of one or more clips (deep-merged). Props: name, start, duration, trackId, x, y, scale, rotation, opacity, flipH, flipV, filters{brightness,contrast,saturation,hue,blur,grayscale,sepia,invert}, look(${Object.keys(LOOKS).join('|')}), blend, animIn, animOut, srcIn, speed, volume(0..2), muted, fadeIn, fadeOut, fit(contain|cover|fill), crop{left,top,right,bottom 0..1}, chromaKey{color,similarity,smoothness}|null, text, style{...}, shape{...}, props{component props}, captions{preset,mode,highlightColor,style}.`,
+    description: `Change properties of one or more clips (deep-merged). Props: name, start, duration, trackId, x, y, scale, rotation, opacity, flipH, flipV, filters{brightness,contrast,saturation,hue,sharpen(0..1),blur,grayscale,sepia,invert}, look(${Object.keys(LOOKS).join('|')}), blend, animIn, animOut, srcIn, speed, volume(0..2), muted, fadeIn, fadeOut, fit(contain|cover|fill), crop{left,top,right,bottom 0..1}, chromaKey{color,similarity,smoothness}|null, text, style{...}, shape{...}, props{component props}, captions{preset,mode,highlightColor,style}.`,
     inputSchema: obj({ clipIds: strs('Clip ids'), props: { type: 'object', description: 'Properties to set' } }, ['clipIds', 'props'])
   },
   {

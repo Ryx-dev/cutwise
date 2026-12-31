@@ -5,6 +5,7 @@ export const FILTER_DEFAULTS: Filters = {
   contrast: 1,
   saturation: 1,
   hue: 0,
+  sharpen: 0,
   blur: 0,
   grayscale: 0,
   sepia: 0,

@@ -23,6 +23,7 @@ export interface Filters {
   saturation: number // 1 = unchanged
   hue: number // degrees
   blur: number // px
+  sharpen: number // 0 = none, 1 = strong
   grayscale: number // 0..1
   sepia: number // 0..1
   invert: number // 0..1

@@ -262,9 +262,27 @@ function drawTransition(ctx: CanvasRenderingContext2D, p: Project, a: Clip, b: C
   drawClip(ctx, p, b, t, o, B)
 }
 
+const sharpeners = new Set<string>()
+/** The picture minus a soft copy of it (3 project px), as an SVG filter in this page: the filter of a canvas can point to it. */
+function sharpener(amount: number, pxScale: number): string {
+  const radius = Math.max(3, Math.round(30 * pxScale)) // tenths of a px
+  const strength = Math.round(amount * 100)
+  const id = `sharpen-${strength}-${radius}`
+  if (!sharpeners.has(id)) {
+    sharpeners.add(id)
+    // `over` fills the soft copy where it fades out at the edges, which would get a bright rim otherwise
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${radius / 10}" result="soft"/><feComposite in="soft" in2="SourceGraphic" operator="over" result="full"/><feComposite in="SourceGraphic" in2="full" operator="arithmetic" k2="${1 + strength / 100}" k3="${-strength / 100}"/></filter></svg>`
+    )
+  }
+  return id
+}
+
 export function filterString(f: Partial<Filters> | undefined, extraBlur: number, pxScale: number): string {
   const parts: string[] = []
   if (f) {
+    if (f.sharpen) parts.push(`url(#${sharpener(f.sharpen, pxScale)})`)
     if (f.brightness !== undefined && f.brightness !== 1) parts.push(`brightness(${f.brightness})`)
     if (f.contrast !== undefined && f.contrast !== 1) parts.push(`contrast(${f.contrast})`)
     if (f.saturation !== undefined && f.saturation !== 1) parts.push(`saturate(${f.saturation})`)
