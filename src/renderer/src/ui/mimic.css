@@ -157,6 +157,15 @@
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.66);
   color: #fff;
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .mm-screen:hover .mm-play {
+    background: #fff;
+    color: #000;
+  }
 }
 .mm-play svg {
   margin-left: 1px;
@@ -239,6 +248,9 @@
 /* ---------- side by side ---------- */
 .dialog.mm-compare {
   width: min(880px, calc(100vw - 32px));
+}
+.mm-compare .dialog-foot {
+  align-items: center;
 }
 .mm-sides {
   display: flex;

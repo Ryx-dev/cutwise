@@ -168,6 +168,7 @@ function Original({ style, playing, sound }: { style: MimicStyle; playing: boole
           autoPlay
           loop
           playsInline
+          aria-hidden
           muted={!sound}
           onPlaying={() => setReady(true)}
           onError={() => sound && toast(GONE, 'error')}
@@ -551,19 +552,21 @@ function CompareDialog({ style, onClose }: { style: MimicStyle; onClose: () => v
       onClose={onClose}
       footer={
         off > 0 && (
-          <button
-            type="button"
-            className="btn primary"
-            disabled={chatting}
-            title={chatting ? 'The chat is busy' : undefined}
-            onClick={() => {
-              onClose()
-              setUi({ chatOpen: true })
-              void sendChat(fixMessage(style))
-            }}
-          >
-            Let {agent} fix it
-          </button>
+          <>
+            {chatting && <p className="lp-note">The chat is busy.</p>}
+            <button
+              type="button"
+              className="btn primary"
+              disabled={chatting}
+              onClick={() => {
+                onClose()
+                setUi({ chatOpen: true })
+                void sendChat(fixMessage(style))
+              }}
+            >
+              Let {agent} fix it
+            </button>
+          </>
         )
       }
     >

@@ -222,7 +222,10 @@ test('a style learned from measurements compares equal to its own video and unli
   assert.ok(compareStyle(s, m).every((x) => x.ok))
   const calm = { ...m, shots: [{ start: 0, end: 12, punch: 1, drift: 0 }], sound: { lufs: -20, peak: -3, gaps: -30 } }
   assert.deepEqual(compareStyle(s, calm).filter((x) => !x.ok).map((x) => x.name), ['Framing changes a minute', 'Usual shot', 'Punch in', 'Punch out', 'Loudness'])
-  assert.deepEqual(Object.keys(targetOf(statsOf(m))).length, 15)
+  assert.deepEqual(Object.keys(targetOf(statsOf(m))).length, 14)
+  // one range for the length: what the style asks for is what an edit is judged by, and a very short video fits its own
+  assert.deepEqual(compareStyle({ ...s, length: [20, 30] }, m).filter((x) => !x.ok).map((x) => [x.name, x.want]), [['Length', [20, 30]]])
+  assert.deepEqual([s.length, styleFrom({ ...m, duration: 3 }, [], { id: 'q', name: 'Q', capital: () => 0.7 }).length], [[8, 17], [3, 5]])
   assert.deepEqual([s.look.sharpen, styleFrom({ ...m, detail: 0.31 }, [], { id: 'y', name: 'Y', capital: () => 0.7 }).look.sharpen], [0.63, 0], 'a crisp video asks for sharpening, a soft one does not')
   assert.equal(styleFrom({ ...m, captions: null }, [], { id: 'n', name: 'N', capital: () => 0.7 }).captions.mode, 'none')
   // a range ends where the number itself does

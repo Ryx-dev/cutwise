@@ -61,8 +61,8 @@ export interface MimicStyle {
   look: Look & { sharpen: number } // sharpen: 0..1, for ordinary footage; crisp footage gets less
   sound: { lufs: number; music: number | null } // music: dB against the voice, null = none
   notes: string // for Claude: when to do what
-  /** Usual range of each number in finished videos of this style. */
-  target: Partial<Record<StatName, [number, number]>>
+  /** Usual range of each number in finished videos of this style; the length has its own above. */
+  target: Partial<Record<TargetName, [number, number]>>
 }
 
 // ---------- numbers to compare ----------
@@ -85,6 +85,7 @@ export const STATS = {
   detail: ['Crispness', '%', 0]
 } as const satisfies Record<string, readonly [string, string, number]>
 export type StatName = keyof typeof STATS
+type TargetName = Exclude<StatName, 'length'>
 export type Stats = Partial<Record<StatName, number>>
 
 const mid = (v: number[]): number => {
@@ -121,8 +122,7 @@ export function statsOf(m: Measured): Stats {
 }
 
 /** How far a number may be from the reference and still read as the same style: a share of it, but at least so much. */
-const ROOM: Record<StatName, [share: number, least: number]> = {
-  length: [0.45, 4],
+const ROOM: Record<TargetName, [share: number, least: number]> = {
   changes: [0.35, 6],
   shot: [0.35, 0.25],
   punchIn: [0.05, 0.05],
@@ -138,9 +138,9 @@ const ROOM: Record<StatName, [share: number, least: number]> = {
   white: [0.1, 6],
   detail: [0.08, 2.5]
 }
-export const targetOf = (stats: Stats): MimicStyle['target'] =>
+export const targetOf = ({ length: _l, ...stats }: Stats): MimicStyle['target'] =>
   Object.fromEntries(
-    (Object.entries(stats) as [StatName, number][]).map(([k, v]) => {
+    (Object.entries(stats) as [TargetName, number][]).map(([k, v]) => {
       const room = Math.max(ROOM[k][1], Math.abs(v) * ROOM[k][0])
       const unit = STATS[k][1]
       return [k, [r(unit === 'LUFS' ? v - room : Math.max(0, v - room), 2), r(unit === '%' ? Math.min(100, v + room) : v + room, 2)]]
@@ -161,7 +161,7 @@ export interface CompareRow {
 export function compareStyle(style: MimicStyle, m: Measured): CompareRow[] {
   const got = statsOf(m)
   return (Object.keys(STATS) as StatName[]).flatMap((k) => {
-    const want = style.target[k]
+    const want = k === 'length' ? style.length : style.target[k]
     if (!want || (style.captions.mode === 'none' && OF_CAPTIONS.includes(k))) return []
     const [name, unit, digits] = STATS[k]
     const [low, high] = want.map((x) => r(x, digits))
@@ -231,7 +231,7 @@ Moment: one thing or change that anyone understands with the sound off. Hook = t
 Framing: close on the speaker's face (face about half the frame, eyes at 42 %). Punches alternate in and out. A shot of two people talking to each other: split. A place or a group: wide. Cut to whoever reacts.
 Captions: one word each; tiny words may pair (I JUST, TO THE). End a sentence with "!", keep "?" and "...", no commas. who 1 yellow, 2 cyan, 3 purple. Actions in asterisks in white (*LAUGHS*). Swears lose a letter (F*CK).
 Flashes: white = emphasis or a cut, red = no, denial, pain, green = yes, money, a win, love. One every 1.5-7 s, never more than 3 in a second.`,
-    target: { length: [9, 30], changes: [28, 80], shot: [0.75, 1.5], punchIn: [1.18, 1.3], punchOut: [0.78, 0.87], captions: [1.8, 5], blank: [0, 25], captionY: [48, 52], letters: [4.4, 4.9], pop: [1.18, 1.28], flashes: [8.5, 40], lufs: [-14.5, -12.5], saturation: [24, 60], white: [78, 100], detail: [32.5, 48] }
+    target: { changes: [28, 80], shot: [0.75, 1.5], punchIn: [1.18, 1.3], punchOut: [0.78, 0.87], captions: [1.8, 5], blank: [0, 25], captionY: [48, 52], letters: [4.4, 4.9], pop: [1.18, 1.28], flashes: [8.5, 40], lufs: [-14.5, -12.5], saturation: [24, 60], white: [78, 100], detail: [32.5, 48] }
   },
   {
     id: 'deagzzz',
@@ -289,7 +289,7 @@ Captions: the sentence is white, only the words that matter are colored: green y
 Cuts: three of four are plain. A jump in time or place comes in with enter: blur.
 Flashes: about one every 9 s, exactly on the word, each color with its own sound.
 Ending: the last picture freezes 1.9-2.6 s with one joke line of 2 to 4 words under it (text option of mimic_apply). To freeze a better face, end with a shot of 0.05 s of it.`,
-    target: { length: [20, 60], changes: [15, 52], shot: [0.9, 3.4], captionY: [45, 55], letters: [3.1, 3.6], flashes: [4, 32], lufs: [-14.1, -12.1], saturation: [24, 60], white: [78, 100], detail: [32.5, 48] }
+    target: { changes: [15, 52], shot: [0.9, 3.4], captionY: [45, 55], letters: [3.1, 3.6], flashes: [4, 32], lufs: [-14.1, -12.1], saturation: [24, 60], white: [78, 100], detail: [32.5, 48] }
   }
 ]
 
@@ -339,7 +339,7 @@ export function styleFrom(m: Measured, words: TranscriptWord[], o: { id: string;
     about: '',
     source: o.source,
     canvas,
-    length: [Math.max(5, Math.round(m.duration * 0.65)), Math.round(m.duration * 1.4)],
+    length: [r(Math.min(m.duration, Math.max(5, Math.round(m.duration * 0.65))), 1), Math.ceil(m.duration * 1.4)],
     cuts: { every: clamp(r(s.shot ?? 2, 2), 0.4, 8), min: clamp(r(lengths[Math.floor(lengths.length * 0.2)] ?? 0.8, 2), 0.3, 6) },
     punch: { in: s.punchIn ?? 1, out: s.punchOut ?? 1, seconds: 0.18 },
     drift: clamp(r(mid(m.shots.filter((x) => x.end - x.start > 0.6).map((x) => Math.abs(x.drift))), 3), 0, 0.06),
