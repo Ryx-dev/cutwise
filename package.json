@@ -1,7 +1,7 @@
 {
   "name": "cutwise",
   "productName": "Cutwise",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "AI-native video editor: timeline editing, components, captions, and an AI chat panel (Claude Code or Antigravity agy) that edits through a built-in MCP server.",
   "type": "module",
   "main": "./out/main/index.js",
