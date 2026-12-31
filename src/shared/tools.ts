@@ -153,7 +153,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: obj({
       clipIds: strs('Clips to caption (default: clips with sound from video files, else every clip with sound)'),
       preset: str('Look', { enum: Object.keys(CAPTION_PRESETS) }),
-      mode: str('phrase = whole phrase, karaoke = phrase with active word highlighted, word = one word at a time', { enum: ['phrase', 'karaoke', 'word'] }),
+      mode: str('phrase = whole phrase, karaoke = phrase with active word highlighted, word = one word at a time, build = words fade in and stay', { enum: ['phrase', 'karaoke', 'word', 'build'] }),
       maxWords: int('Words per caption'),
       y: num('Vertical center 0..1'),
       highlightColor: str('Active word color'),

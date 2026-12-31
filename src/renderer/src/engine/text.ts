@@ -28,6 +28,20 @@ export function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth:
   return out
 }
 
+/** As few lines as wrapLines makes, but about equally long: no single word is left over. */
+export function evenLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  let best = wrapLines(ctx, text, maxWidth)
+  if (best.length < 2) return best
+  let [low, high] = [0, maxWidth]
+  for (let i = 0; i < 7; i++) {
+    const middle = (low + high) / 2
+    const lines = wrapLines(ctx, text, middle)
+    if (lines.length > best.length) low = middle
+    else [best, high] = [lines, middle]
+  }
+  return best
+}
+
 export function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   ctx.beginPath()
   ctx.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2)))

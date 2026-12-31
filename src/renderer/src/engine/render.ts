@@ -4,7 +4,7 @@ import { clipEnd } from '../../../shared/ops.ts'
 import { clamp, ease, propAt } from '../../../shared/anim.ts'
 import { COMPONENTS, componentDefaults, stillAt } from './components.ts'
 import { chromaKey } from './chroma.ts'
-import { applyCase, drawTextBlock, paintText, roundRectPath, setupFont, wrapLines } from './text.ts'
+import { applyCase, drawTextBlock, evenLines, paintText, roundRectPath, setupFont, wrapLines } from './text.ts'
 
 export type Drawable = HTMLVideoElement | HTMLImageElement | ImageBitmap | HTMLCanvasElement
 
@@ -498,7 +498,7 @@ function drawCaptions(ctx: CanvasRenderingContext2D, c: Clip, local: number, W: 
   // karaoke: whole phrase, active word highlighted and slightly enlarged. build: words fade in and stay
   setupFont(ctx, s)
   const texts = words.map((w) => applyCase(w.text, s))
-  const lines = wrapLines(ctx, texts.join(' '), s.maxWidth * W)
+  const lines = (cap.mode === 'build' ? evenLines : wrapLines)(ctx, texts.join(' '), s.maxWidth * W)
   const lineH = s.fontSize * s.lineHeight
   const space = ctx.measureText(' ').width
   let wi = 0

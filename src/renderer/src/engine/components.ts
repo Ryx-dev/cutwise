@@ -1780,9 +1780,9 @@ const defs: ComponentDef[] = [
     still: 0.12,
     props: {
       color: prop.color('Color', '#ffffff', 'White lights the picture up, a strong color tints it'),
-      strength: prop.num('Strength', 2.1, 0, 4, 0.05, 'How many times brighter that color gets at the peak. Cover and add: opacity, up to 1'),
+      strength: prop.num('Strength', 2.1, 0, 4, 0.05, 'How many times brighter that color gets at the peak. The other modes: opacity, up to 1'),
       rise: prop.num('Rise', 0.12, 0, 1, 0.01, 'Seconds to the peak'),
-      mode: prop.select('Mode', 'light', ['light', 'cover', 'add'], 'light = like a lamp in the scene, cover = paint, add = glow')
+      mode: prop.select('Mode', 'light', ['light', 'cover', 'add', 'overlay'], 'light = like a lamp in the scene, cover = paint, add = glow, overlay = colored contrast')
     },
     render({ ctx, W, H, t, duration, props }) {
       const rise = clamp(num(props, 'rise', 0.12), 0, duration)
@@ -1790,8 +1790,9 @@ const defs: ComponentDef[] = [
       const strength = Math.max(0, num(props, 'strength', 2.1))
       const mode = str(props, 'mode')
       const color = (rgb(col(props, 'color', '#ffffff')) ?? [255, 255, 255]).slice(0, 3)
-      if (mode === 'cover' || mode === 'add') {
-        ctx.globalCompositeOperation = mode === 'add' ? 'lighter' : 'source-over'
+      const blend = ({ cover: 'source-over', add: 'lighter', overlay: 'overlay' } as Record<string, GlobalCompositeOperation>)[mode]
+      if (blend) {
+        ctx.globalCompositeOperation = blend
         ctx.globalAlpha *= Math.min(1, strength) * e
         ctx.fillStyle = `rgb(${color.join(',')})`
         ctx.fillRect(0, 0, W, H)

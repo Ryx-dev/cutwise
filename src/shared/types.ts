@@ -84,10 +84,11 @@ export interface TextStyle {
   letterSpacing: number // px
   maxWidth: number // 0..1 of canvas width, wraps text
   uppercase: boolean
-  stroke: { color: string; width: number } | null
+  stroke: { color: string; width: number; join?: 'round' | 'miter' } | null
   shadow: { color: string; blur: number; x: number; y: number } | null
   background: { color: string; padding: number; radius: number } | null
 }
+  glow?: number // px of light around the letters, in their own color
 
 export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'arrow' | 'triangle' | 'star'
 
@@ -107,13 +108,15 @@ export interface CaptionWord {
   end: number
   text: string
 }
+  color?: string // instead of the color of the captions, e.g. one per speaker
 export interface CaptionSegment {
   start: number
   end: number
   text: string
   words?: CaptionWord[]
 }
-export type CaptionMode = 'phrase' | 'karaoke' | 'word'
+/** build: the words of a phrase fade in one after the other and stay. */
+export type CaptionMode = 'phrase' | 'karaoke' | 'word' | 'build'
 export interface CaptionsData {
   segments: CaptionSegment[]
   preset: string
@@ -121,6 +124,10 @@ export interface CaptionsData {
   style: TextStyle
   highlightColor: string
 }
+  /** word: size of a new word, one value for every 1/60 s, instead of the usual pop. */
+  pop?: number[]
+  /** build: seconds in which a word fades in. */
+  fade?: number
 
 export interface Clip {
   id: string
