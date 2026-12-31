@@ -234,6 +234,7 @@ function Messages({ missing }: { missing: string }): ReactNode {
   const { items, busy, status } = chatState.use()
   const ref = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
+  const top = useRef(0)
   // follow the conversation, unless the user scrolled up to read
   const follow = (): void => {
     if (atEnd.current) ref.current!.scrollTop = ref.current!.scrollHeight
@@ -252,7 +253,10 @@ function Messages({ missing }: { missing: string }): ReactNode {
       aria-busy={busy}
       onScroll={(e) => {
         const el = e.currentTarget
-        atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+        const end = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+        // further from the end without going up: a picture got its height, and its load event is still to come
+        if (end || el.scrollTop < top.current) atEnd.current = end
+        top.current = el.scrollTop
       }}
       onLoadCapture={follow} // pictures get their height when they load
     >
