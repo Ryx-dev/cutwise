@@ -1,4 +1,4 @@
-// Library: media, text, templates, shapes, captions, transitions and effects to put on the timeline.
+// Library: media, text, templates, shapes, captions, transitions, effects and copied styles to put on the timeline.
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { Blend, Captions, FileQuestionMark, Film, Image, LayoutTemplate, Link, LoaderCircle, Music, Plus, Search, Shapes, SquarePlay, Type, type LucideIcon } from 'lucide-react'
 import type { AnimationType, Asset, CaptionMode, Clip, Filters, ShapeKind, TextStyle } from '../../../shared/types.ts'
@@ -9,8 +9,9 @@ import { filterString } from '../engine/render.ts'
 import { addCaptions } from '../ai/tool-exec.ts'
 import { addAssetToTimeline, addComponentClip, addShapeClip, addTextClip, applyAnimation, applyLook, editable, findMedia, importDialog, importSources } from '../actions.ts'
 import { attempt, commit, mediaCache, projectState, selectedClips, setUi, timeState, toast, uiState, type MediaInfo, type UiState } from '../store.ts'
-import { IconButton, Slider, Tabs, Transition, openMenu } from './common.tsx'
+import { IconButton, LinkForm, Mimic, Slider, Tabs, Transition, openMenu } from './common.tsx'
 import { lookOf, pretty } from './Inspector.tsx'
+import MimicTab from './MimicTab.tsx'
 import './left-panel.css'
 
 type Tab = UiState['leftTab']
@@ -22,7 +23,8 @@ const TABS: { id: Tab; label: string; icon: LucideIcon; Body: () => ReactNode }[
   { id: 'shapes', label: 'Shapes', icon: Shapes, Body: ShapesTab },
   { id: 'captions', label: 'Captions', icon: Captions, Body: CaptionsTab },
   { id: 'transitions', label: 'Transitions', icon: Transition, Body: TransitionsTab },
-  { id: 'effects', label: 'Effects', icon: Blend, Body: EffectsTab }
+  { id: 'effects', label: 'Effects', icon: Blend, Body: EffectsTab },
+  { id: 'mimic', label: 'Mimic', icon: Mimic, Body: MimicTab }
 ]
 
 export default function LeftPanel(): ReactNode {
@@ -194,7 +196,7 @@ const AssetTile = memo(function AssetTile({ asset: a }: { asset: Asset }): React
 function MediaTab(): ReactNode {
   const assets = projectState.use((p) => p.assets)
   const importing = uiState.use((u) => 'import' in u.busy)
-  const [link, setLink] = useState<string | null>(null) // null: the field is closed
+  const [link, setLink] = useState(false)
   const [dropping, setDropping] = useState(false)
   return (
     <div
@@ -210,22 +212,18 @@ function MediaTab(): ReactNode {
             {importing ? <LoaderCircle size={16} className="spin" /> : <Plus size={16} />}
             {importing ? 'Importing…' : 'Import'}
           </button>
-          <IconButton icon={Link} label="Import from a link" aria-pressed={link !== null} onClick={() => setLink(link === null ? '' : null)} />
+          <IconButton icon={Link} label="Import from a link" aria-pressed={link} onClick={() => setLink(!link)} />
         </div>
-        {link !== null && (
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault()
-              setLink(null)
-              attempt(() => importSources([link.trim()]))
+        {link && (
+          <LinkForm
+            label="Link to a media file"
+            button="Add"
+            disabled={importing}
+            onAdd={(url) => {
+              setLink(false)
+              attempt(() => importSources([url]))
             }}
-          >
-            <input className="input grow" type="url" name="media-link" required autoFocus autoComplete="off" pattern="https?://.+" title="A link that starts with http:// or https://" placeholder="https://…" aria-label="Link to a media file" value={link} onChange={(e) => setLink(e.target.value)} />
-            <button className="btn" type="submit" disabled={importing}>
-              Add
-            </button>
-          </form>
+          />
         )}
       </div>
       {assets.length ? (

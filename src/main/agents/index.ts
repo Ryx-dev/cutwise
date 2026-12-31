@@ -9,7 +9,7 @@ import { dataDir, getSettings } from '../settings.ts'
 import { waitForToolsList } from '../mcp-server.ts'
 import { AgySession } from './agy.ts'
 import { ClaudeSession } from './claude.ts'
-import { type AgentSession, SYSTEM_PROMPT, resolveExecutable } from './common.ts'
+import { type AgentSession, STUDY_PROMPT, SYSTEM_PROMPT, resolveExecutable } from './common.ts'
 
 export interface AgentHost {
   mcpUrl: string
@@ -42,6 +42,22 @@ let sessionKey = ''
 let owner = {} // identifies the current session: a stopped one may still report errors while it shuts down
 let claudeId: string | undefined // keeps the Claude conversation across model/effort changes
 
+const NO_CLAUDE = 'Claude Code (claude) was not found. Install it from https://claude.com/product/claude-code, or set its path in Settings.'
+const editorServer = (host: AgentHost): Record<string, unknown> => ({ type: 'http', url: host.mcpUrl, headers: { Authorization: `Bearer ${host.token}` } })
+
+/** Claude Code for one job of the Mimic tab: it sees a video and saves its style, and cannot touch the project. */
+export function studySession(host: AgentHost, emit: (e: AgentEvent) => void): AgentSession {
+  const s = getSettings()
+  const exe = findClaude(s)
+  if (!exe) throw new Error(NO_CLAUDE)
+  const cwd = dataDir('agent')
+  const mcpConfigPath = join(cwd, 'mimic-mcp.json')
+  writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: { cutwise: editorServer(host) } }, null, 2))
+  const systemPromptPath = join(cwd, 'mimic-prompt.md')
+  writeFileSync(systemPromptPath, STUDY_PROMPT)
+  return new ClaudeSession({ exe, model: s.claudeModel, effort: s.claudeEffort, mcpConfigPath, systemPromptPath, allowedTools: ['mimic_measure', 'mimic_frames', 'mimic_save'].map((t) => `mcp__cutwise__${t}`), cwd, emit })
+}
+
 function createSession(host: AgentHost, s: Settings, emit: (e: AgentEvent) => void): AgentSession {
   const cwd = dataDir('agent')
   const extra = s.extraMcpServers.filter((m) => m.enabled && m.name && m.name !== 'cutwise')
@@ -72,9 +88,9 @@ function createSession(host: AgentHost, s: Settings, emit: (e: AgentEvent) => vo
     })
   }
   const exe = findClaude(s)
-  if (!exe) throw new Error('Claude Code (claude) was not found. Install it from https://claude.com/product/claude-code, or set its path in Settings.')
+  if (!exe) throw new Error(NO_CLAUDE)
   const mcpConfigPath = join(cwd, 'claude-mcp.json')
-  const servers = { cutwise: { type: 'http', url: host.mcpUrl, headers: { Authorization: `Bearer ${host.token}` } }, ...Object.fromEntries(extra.map((m) => [m.name, toClaude(m)])) }
+  const servers = { cutwise: editorServer(host), ...Object.fromEntries(extra.map((m) => [m.name, toClaude(m)])) }
   writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: servers }, null, 2))
   const systemPromptPath = join(cwd, 'system-prompt.md')
   writeFileSync(systemPromptPath, `${SYSTEM_PROMPT}\n\nYou may use Glob and Read to find or look at media files on the user's computer when they mention folders or files.`)

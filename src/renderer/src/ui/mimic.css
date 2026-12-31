@@ -1,0 +1,306 @@
+/* Mimic tab: styles as posters, one style with its facts, and the comparison. */
+.mm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 100%;
+}
+.mm-list > .lp-top {
+  margin-bottom: -18px;
+}
+.mm-list .lp-dropzone {
+  flex: none;
+  text-wrap: balance;
+}
+.mm-list.dropping .lp-dropzone {
+  border-color: transparent;
+  color: var(--text);
+}
+/* the middle of an upright frame: the face and the captions */
+.tile > .mm-face {
+  aspect-ratio: 3 / 4;
+}
+.mm-clip {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.mm-clip.on {
+  opacity: 1;
+}
+
+/* ---------- a video being studied ---------- */
+.mm-job {
+  display: flex;
+  gap: 10px;
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s var(--ease-out);
+}
+@starting-style {
+  .mm-job {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.mm-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 54px;
+  height: 72px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.mm-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.mm-job-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.mm-job-text strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mm-job-text p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.mm-job-text .mm-error {
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.mm-job-text .export-progress {
+  flex: none;
+  width: 100%;
+  height: 4px;
+}
+
+/* ---------- one style ---------- */
+.mm-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* it comes from the right, where a tile leads to; keys get it at once */
+[data-clicked] .mm-view {
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s var(--ease-out);
+}
+@starting-style {
+  [data-clicked] .mm-view {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+.mm-view > .mm-head {
+  flex-direction: row;
+  align-items: center;
+  margin-bottom: -12px;
+}
+.mm-head h2 {
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mm-head .mm-name {
+  flex: 1;
+  field-sizing: fixed;
+  min-width: 0;
+  max-width: none;
+  margin-left: -8px;
+  font-weight: 600;
+  text-align: left;
+}
+.mm-about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.mm-screen {
+  position: relative;
+  flex: none;
+  width: 118px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  cursor: pointer;
+}
+.mm-play {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.66);
+  color: #fff;
+}
+.mm-play svg {
+  margin-left: 1px;
+}
+.mm-facts {
+  flex: 1 1 88px;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+}
+.mm-facts dt {
+  color: var(--muted);
+}
+.mm-facts dd {
+  margin: 0 0 8px;
+}
+.mm-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 17px;
+  align-items: center;
+}
+.mm-dots i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  /* black and dark colors stay visible on the panel */
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+/* stays in view in a low window */
+.mm-use {
+  position: sticky;
+  bottom: -12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 -2px -12px -12px;
+  padding: 8px 2px 12px 12px;
+  background: var(--panel);
+}
+.mm-use .lp-note {
+  overflow-wrap: anywhere;
+}
+.mm-view > .lp-note {
+  text-wrap: pretty;
+}
+.mm-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0;
+  cursor: pointer;
+}
+.mm-check:has(:disabled) {
+  cursor: default;
+}
+.mm-check input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  cursor: inherit;
+}
+.mm-check small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ---------- side by side ---------- */
+.dialog.mm-compare {
+  width: min(880px, calc(100vw - 32px));
+}
+.mm-sides {
+  display: flex;
+  gap: 24px;
+  padding-bottom: 14px;
+}
+.mm-watch {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.mm-videos {
+  display: flex;
+  gap: 8px;
+}
+.mm-videos figure {
+  margin: 0;
+}
+.mm-videos figcaption {
+  max-width: 230px;
+  margin-bottom: 6px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mm-videos video {
+  display: block;
+  height: min(400px, calc(100vh - 300px));
+  max-width: 340px;
+  border-radius: var(--radius-sm);
+  background: #000;
+}
+.mm-transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.mm-table {
+  flex: 1;
+  align-self: flex-start;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.mm-table :is(th, td) {
+  padding: 5px 0 5px 12px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 400;
+  text-align: right;
+  white-space: nowrap;
+}
+.mm-table :is(th, td):first-child {
+  padding-left: 0;
+  text-align: left;
+  white-space: normal;
+}
+.mm-table :is(thead th, small, td:nth-child(2)) {
+  color: var(--muted);
+  font-size: inherit;
+}
+.mm-table svg {
+  display: block;
+  color: var(--ok);
+}
+.mm-table .off :is(th, td:nth-child(3)) {
+  color: var(--text);
+  font-weight: 600;
+}
+.mm-table .off svg {
+  color: var(--warn);
+}

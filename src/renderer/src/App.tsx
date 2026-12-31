@@ -2,6 +2,7 @@
 import { useEffect, type ReactNode } from 'react'
 import { newProject } from '../../shared/defaults.ts'
 import { addMarker, projectDuration } from '../../shared/ops.ts'
+import { installMimicEvents, loadMimic } from './ai/mimic.ts'
 import { installToolBridge } from './ai/tool-exec.ts'
 import {
   copySelection,
@@ -151,6 +152,10 @@ export default function App(): ReactNode {
   const showExport = uiState.use((u) => u.showExport)
 
   useEffect(() => installToolBridge(), [])
+  useEffect(() => {
+    attempt(loadMimic)
+    return installMimicEvents()
+  }, [])
 
   useEffect(() => {
     window.addEventListener('pointerdown', onPointerDown, true)

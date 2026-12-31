@@ -262,6 +262,76 @@ export const TOOLS: ToolDef[] = [
     inputSchema: obj({ path: str('Output .mp4 path (default: Videos folder)'), crf: num('Quality 14 (best) .. 30 (smallest), default 18'), fps: num('Default project fps'), width: int('Default project width'), height: int('Default project height'), start: num('Range start'), end: num('Range end') })
   },
   {
+    name: 'mimic_styles',
+    description: 'Editing styles copied from finished videos (cuts, zooms, captions, flashes, sound). Without id: the list. With id: all numbers and the notes on how to edit in it. Read it before mimic_apply.',
+    inputSchema: obj({ id: str('Style id') }),
+    readOnly: true
+  },
+  {
+    name: 'mimic_measure',
+    description: 'Measure how a finished video file is edited: shots with zooms, flashes, captions, light, sound. Takes about half its length.',
+    inputSchema: obj({ path: str('Video file'), rows: { type: 'array', items: { type: 'number' }, maxItems: 2, description: 'Top and bottom (0..1) of the captions, if they were not found' } }, ['path']),
+    readOnly: true,
+    timeoutMs: 15 * 60_000
+  },
+  {
+    name: 'mimic_frames',
+    description: 'Look at exact frames of a video file as one labeled sheet.',
+    inputSchema: obj(
+      { path: str('Video file'), times: { type: 'array', items: { type: 'number' }, maxItems: 16, description: 'Seconds' }, rows: { type: 'array', items: { type: 'number' }, maxItems: 2, description: 'Only the strip from top to bottom (0..1), e.g. the captions' }, width: int('px per frame, default 270') },
+      ['path', 'times']
+    ),
+    readOnly: true
+  },
+  {
+    name: 'mimic_save',
+    description: 'Change a style that was learned from a video. Returns captions of that video next to the same words in the style, to compare.',
+    inputSchema: obj(
+      {
+        id: str('Style id'),
+        changes: { type: 'object', description: 'Fields to replace, nested as mimic_styles shows them; lists are replaced whole. captions.size follows the measured letter height when you change the font.' },
+        samples: { type: 'array', items: obj({ t: num('Second at which the caption is at rest'), text: str('What it reads, exactly') }, ['t', 'text']), maxItems: 4, description: 'Captions to compare' }
+      },
+      ['id', 'changes']
+    )
+  },
+  {
+    name: 'mimic_apply',
+    description:
+      "Edit footage in a style: cuts it into framed, punched shots with captions, flashes, sounds and grading. Replaces the footage's clips on the timeline as one undo step. Without shots it drafts everything from the speech and the faces. Call again with only the lists you correct; the others stay. Returns the edit list. All times are source seconds of the footage.",
+    inputSchema: obj(
+      {
+        style: str('Style id'),
+        assetId: str('Footage (default: the video on the main track)'),
+        shots: {
+          type: 'array',
+          description: 'In order. x, y = point to look at (a face), w = crop width, all 0..1 of the footage',
+          items: obj(
+            {
+              in: num('s'), out: num('s'), assetId: str('Other footage'), layout: str('face = one crop, wide = whole picture in a box, split = two people', { enum: ['face', 'wide', 'split'] }), x: num('0..1'), y: num('0..1'), w: num('0..1, smaller = closer'),
+              panels: { type: 'array', maxItems: 2, items: obj({ x: num('0..1'), y: num('0..1'), w: num('0..1') }, ['x', 'y', 'w']), description: 'split: top, bottom' },
+              punch: str('Zoom at the start', { enum: ['in', 'out', 'none'] }), drift: num('Slow zoom, share per second'), follow: bool('Follow the face (default true)'), gain: num('dB'),
+              enter: str('Transition into the shot instead of a plain cut', { enum: TRANSITION_TYPES.filter((t) => t !== 'typewriter') })
+            },
+            ['in', 'out']
+          )
+        },
+        words: { type: 'array', description: 'Captions exactly as shown', items: obj({ t: num('s'), text: str('Text'), who: int('Speaker 1, 2, 3; 0 = action, white'), color: str('Hex'), assetId: str('Other footage'), new: bool('Starts a new line') }, ['t', 'text']) },
+        flashes: { type: 'array', items: obj({ t: num('s'), color: str('Name of a flash of the style'), sound: str('Sound name; null = silent'), assetId: str('Other footage') }, ['t', 'color']) },
+        text: str('Line on a frozen ending'),
+        music: obj({ assetId: str('Audio asset'), from: num('s'), db: num('Against the voice; default from the style') }, ['assetId'])
+      },
+      ['style']
+    ),
+    timeoutMs: 30 * 60_000
+  },
+  {
+    name: 'mimic_check',
+    description: 'Render the current mimic edit small, measure it like the original and compare every number with the style. Returns the table and a picture: style above, this edit below.',
+    inputSchema: obj({}),
+    timeoutMs: 30 * 60_000
+  },
+  {
     name: 'batch',
     description: 'Run several editing tools in order as one undo step. Stops at the first error. Faster than separate calls.',
     inputSchema: obj(
@@ -278,4 +348,5 @@ export const toolTimeout = (name: string): number => TOOLS.find((t) => t.name ==
 export const MCP_INSTRUCTIONS = `Cutwise is a video editor. These tools edit the project open in the app; the user watches changes live.
 Model: time in seconds. Clip x/y are the clip center as 0..1 fractions of the canvas; font sizes and shape sizes are project pixels. tracks are listed top to bottom and upper visual tracks draw over lower ones; audio clips live on audio tracks. Clip types: video, audio, image, text, shape, component, captions.
 animIn/animOut animate a clip's entrance/exit; when a clip starts exactly where another ends on the same track, its animIn is the transition between them.
+To edit footage like another video or channel, use a style: mimic_styles, mimic_apply, look, correct, mimic_check.
 Workflow: 1) get_project. 2) For spoken content, read get_transcript before cutting; use cut_range, remove_silences, remove_words. 3) Use batch for many edits. 4) Run add_captions after cuts. 5) Check results with snapshot before you finish. 6) Tell the user briefly what changed; they can undo with Ctrl+Z.`

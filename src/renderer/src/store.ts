@@ -46,7 +46,7 @@ export interface UiState {
   selection: string[] // clip ids
   zoom: number // timeline pixels per second
   snap: boolean
-  leftTab: 'media' | 'text' | 'elements' | 'shapes' | 'captions' | 'transitions' | 'effects'
+  leftTab: 'media' | 'text' | 'elements' | 'shapes' | 'captions' | 'transitions' | 'effects' | 'mimic'
   projectPath: string | null
   dirty: boolean
   exportJob: ExportJobState | null

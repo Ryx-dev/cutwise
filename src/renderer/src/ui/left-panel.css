@@ -28,7 +28,7 @@
   display: flex;
   /* closer together in a low window, so that all of them fit */
   flex: 0 1 52px;
-  min-height: 42px;
+  min-height: 36px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
