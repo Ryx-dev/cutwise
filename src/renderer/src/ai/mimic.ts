@@ -550,19 +550,21 @@ export async function checkEdit(): Promise<{ check: CheckResult; mine: Measured;
   if (mimicState.get().checking !== null) throw new Error('This edit is being compared already. Wait for it to finish.')
   if (exportRunning()) throw new Error('An export is running. Compare when it has finished.')
   const style = findStyle(p.mimic.edit.style)
+  let file = ''
   set({ checking: 0 })
+  const off = window.api.onMimicProgress((m) => m.path === file && set({ checking: 0.7 + m.progress * 0.3 }))
   try {
     const width = Math.round(p.width * Math.min(1, 540 / Math.min(p.width, p.height)))
     stopCheck = cancelExport
     const outPath = await window.api.mimicCheckPath(mimicState.get().check?.file) // the last one may be on screen
-    const file = await exportVideo({ outPath, replace: true, crf: 12, width, report: (j) => j.status === 'running' && set({ checking: j.progress * 0.7 }) })
+    file = await exportVideo({ outPath, replace: true, crf: 12, width, report: (j) => j.status === 'running' && set({ checking: j.progress * 0.7 }) })
     stopCheck = () => window.api.mimicCancel(file)
-    set({ checking: 0.72 })
     const mine = await window.api.mimicMeasure(file)
     const check = { styleId: style.id, file, at: Date.now(), project: p, rows: compareStyle(style, mine) }
     set({ check })
     return { check, mine, style }
   } finally {
+    off()
     set({ checking: null })
   }
 }
