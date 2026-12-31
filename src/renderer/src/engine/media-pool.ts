@@ -1,10 +1,13 @@
 // HTML media elements for preview playback: one <video>/<audio> per clip (so the same file
-// can play twice at once, e.g. in a transition) and one <img> per image asset.
+// can play twice at once, e.g. in a transition) or per run of clips that show the same take, and one <img> per image asset.
 import type { Asset, Clip, Project } from '../../../shared/types.ts'
 import { mediaUrl } from '../../../shared/api.ts'
+import { projectState } from '../store.ts'
 
-type El = HTMLVideoElement | HTMLAudioElement
+export type El = HTMLVideoElement | HTMLAudioElement
 
+/** The clip plays in a media element. */
+export const hasEl = (c: Clip): boolean => c.type === 'video' || c.type === 'audio'
 const els = new Map<string, { el: El; src: string }>()
 const images = new Map<string, HTMLImageElement>()
 const listeners = new Set<() => void>()
@@ -20,11 +23,37 @@ export const srcFor = (a: Asset): string => mediaUrl(a.proxyPath || a.path)
 
 export const fileExists = (path: string): Promise<boolean> => fetch(mediaUrl(path), { headers: { Range: 'bytes=0-0' } }).then((r) => r.ok, () => false)
 
+let ownersOf: Project | null = null
+const owners = new Map<string, string>()
+/**
+ * Clips that show the same moment of a file at the same time share one element: the parts of a take with cuts in it, or
+ * a picture over its own blurred copy. It plays on over the cut, where another one would have to find its place first.
+ * Returns the id of the first of them.
+ */
+function owner(c: Clip): string {
+  const p = projectState.get()
+  if (p !== ownersOf) {
+    ownersOf = p
+    owners.clear()
+    const first = new Map<string, string>()
+    for (const o of p.clips) {
+      if (o.freeze || !hasEl(o)) continue
+      const file = `${o.type} ${o.assetId} ${o.speed ?? 1}`
+      const at = Math.round(((o.srcIn ?? 0) - o.start * (o.speed ?? 1)) * 100)
+      const id = [at, at - 1, at + 1].map((k) => first.get(`${file} ${k}`)).find(Boolean)
+      if (id) owners.set(o.id, id)
+      else first.set(`${file} ${at}`, o.id)
+    }
+  }
+  return owners.get(c.id) ?? c.id
+}
+
 export function mediaEl(c: Clip, a: Asset): El {
   const src = srcFor(a)
-  const hit = els.get(c.id)
+  const id = owner(c)
+  const hit = els.get(id)
   if (hit && hit.src === src) return hit.el
-  if (hit) dispose(c.id)
+  if (hit) dispose(id)
   const el = document.createElement(c.type === 'audio' ? 'audio' : 'video') as El
   el.crossOrigin = 'anonymous'
   el.preload = 'auto'
@@ -32,7 +61,7 @@ export function mediaEl(c: Clip, a: Asset): El {
   el.src = src
   el.addEventListener('seeked', notify)
   el.addEventListener('loadeddata', notify)
-  els.set(c.id, { el, src })
+  els.set(id, { el, src })
   return el
 }
 
@@ -51,7 +80,11 @@ export function setGain(el: El, gain: number): void {
   if (boost) boost.gain.value = Math.max(1, gain)
 }
 
-export const existingEl = (clipId: string): El | undefined => els.get(clipId)?.el
+export const existingEl = (c: Clip): El | undefined => els.get(owner(c))?.el
+export const allEls = (): El[] => [...els.values()].map((e) => e.el)
+
+/** What the element shows or plays at its time is still on the way. */
+export const loading = (el: El): boolean => !el.error && (el.seeking || el.readyState < 2)
 
 export function imageEl(a: Asset): HTMLImageElement {
   let img = images.get(a.id)
@@ -90,8 +123,8 @@ function dispose(id: string): void {
 
 /** Drop elements for clips/assets that no longer exist. */
 export function gcMedia(p: Project): void {
-  const clipIds = new Set(p.clips.map((c) => c.id))
-  for (const id of [...els.keys()]) if (!clipIds.has(id)) dispose(id)
+  const used = new Set(p.clips.map(owner))
+  for (const id of [...els.keys()]) if (!used.has(id)) dispose(id)
   const assetIds = new Set(p.assets.map((a) => a.id))
   for (const id of [...images.keys()]) if (!assetIds.has(id)) images.delete(id)
 }
@@ -107,10 +140,13 @@ export function pauseAll(): void {
   for (const { el } of els.values()) if (!el.paused) el.pause()
 }
 
+/** A clip can be a little longer than its file, where the element stops. */
+export const withinFile = (el: El, time: number): number => (Number.isFinite(el.duration) ? Math.min(time, el.duration) : time)
+
 /** Seek a clip's element and resolve when the frame is ready (or after a timeout). */
 export function seekExact(el: El, time: number, timeoutMs = 4000): Promise<void> {
   return new Promise((resolve) => {
-    const target = Number.isFinite(el.duration) ? Math.min(time, el.duration) : time
+    const target = withinFile(el, time)
     // currentTime reports the target while a seek is still running, and a 'seeked' queued by an
     // earlier seek can arrive after this one starts, so check the element's state, not the event
     const there = (): boolean => !el.seeking && el.readyState >= 2 && Math.abs(el.currentTime - target) < 0.005

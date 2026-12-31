@@ -3,7 +3,7 @@ import type { Project } from '../../../shared/types.ts'
 import { clipEnd, projectDuration, timelineToSource } from '../../../shared/ops.ts'
 import { projectState, timeState } from '../store.ts'
 import { imageEl, mediaEl, previewSource, seekExact } from './media-pool.ts'
-import { pause, syncMedia } from './player.ts'
+import { pause, stopPreparing, syncMedia } from './player.ts'
 import { handleAfter, renderFrame } from './render.ts'
 
 function waitMeta(el: HTMLMediaElement, ms = 5000): Promise<void> {
@@ -21,6 +21,7 @@ function waitMeta(el: HTMLMediaElement, ms = 5000): Promise<void> {
 
 async function prepare(p: Project, t: number): Promise<void> {
   const waits: Promise<void>[] = []
+  const seen = new Set<HTMLMediaElement>()
   for (const c of p.clips) {
     const asset = p.assets.find((a) => a.id === c.assetId)
     if (!asset) continue
@@ -28,6 +29,8 @@ async function prepare(p: Project, t: number): Promise<void> {
     if (t < c.start || t >= end) continue
     if (c.type === 'video') {
       const el = mediaEl(c, asset)
+      if (seen.has(el)) continue
+      seen.add(el)
       waits.push(waitMeta(el).then(() => seekExact(el, Math.min(timelineToSource(c, t), Math.max(0, asset.duration - 0.04)))))
     } else if (c.type === 'image') {
       const img = imageEl(asset)
@@ -41,6 +44,7 @@ async function prepare(p: Project, t: number): Promise<void> {
 /** Render one or more timeline times into a JPEG (contact sheet when several). Returns base64. */
 export async function renderStill(times: number[], width = 640): Promise<{ base64: string; width: number; height: number }> {
   if (timeState.get().playing) pause()
+  stopPreparing()
   const p = projectState.get()
   const w = Math.round(Math.min(1280, Math.max(160, width)))
   const scale = w / p.width

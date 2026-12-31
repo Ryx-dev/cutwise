@@ -8,7 +8,7 @@ import { clipEnd, getClip, projectDuration, round } from '../../../shared/ops.ts
 import { propAt } from '../../../shared/anim.ts'
 import { renderFrame } from '../engine/render.ts'
 import { onMediaFrame, previewSource } from '../engine/media-pool.ts'
-import { togglePlay } from '../engine/player.ts'
+import { pictureLate, togglePlay } from '../engine/player.ts'
 import { applyCase, setupFont, wrapLines } from '../engine/text.ts'
 import { attempt, beginGesture, commit, endGesture, errText, projectState, seek, timeState, toast, uiState } from '../store.ts'
 import { importDialog, selectClip, stepFrames } from '../actions.ts'
@@ -264,6 +264,7 @@ export default function Preview(): ReactNode {
   // redraw on demand: project, playhead, selection, decoded frames, fonts
   useEffect(() => {
     let raf = 0
+    let keeps = 0 // since when the last picture stays
     const draw = (): void => {
       raf = 0
       const cv = canvasRef.current
@@ -274,6 +275,9 @@ export default function Preview(): ReactNode {
       if (cv.height !== bh) cv.height = bh
       const proj = projectState.get()
       const t = timeState.get().t
+      // the last picture stays until the new one is there, instead of black; for 4 s, in case the file hangs
+      keeps = pictureLate(t) ? keeps || performance.now() : 0
+      if (keeps && performance.now() - keeps < 4000) return
       const scale = bw / proj.width
       const ctx = cv.getContext('2d')!
       const editing = !timeState.get().playing && !document.fullscreenElement
