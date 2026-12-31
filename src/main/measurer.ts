@@ -160,9 +160,8 @@ async function measure(s: Source, rows?: [number, number]): Promise<Measured> {
   }
 
   reply({ type: 'progress', status: 'Following the zooms', progress: 0.8 })
-  const cuts = picture.cuts()
-  const shots = picture.shots(cuts, captions && [captions.y - captions.letters, captions.y + captions.letters])
-  const flashes = picture.flashes(cuts)
+  const shots = picture.shots(picture.cuts(), captions && [captions.y - captions.letters, captions.y + captions.letters])
+  const flashes = picture.flashes(picture.cuts(true)) // the light of black or burnt frames belongs to the cut
 
   const of = (k: number): number => Math.round(median(largest.map((f) => f[k])) * 1000) / 1000
   return {

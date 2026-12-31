@@ -255,6 +255,24 @@ export const middleLook = (all: Look[]): Look => ({
   saturation: round(median(all.map((l) => l.saturation)))
 })
 
+const FOLLOWED = 0.3 // Motion.fit
+/** Log of the zoom of a motion, NaN where the picture could not be followed. */
+const zoomOf = (m: Motion): number => (m.fit > FOLLOWED ? Math.log(Math.hypot(m.scale, m.rot)) : NaN)
+const PUNCH = 0.077 // log of 8 %, see statsOf
+
+/** Where the picture begins to grow (1) or shrink (-1) by PUNCH or more within 0.2 s. `zoom`: steps of `seconds`, as logs. */
+function punches(zoom: number[], seconds: number): [step: number, way: number][] {
+  const out: [number, number][] = []
+  const window = Math.round(0.2 / seconds)
+  for (let k = 0, e = 0; k < zoom.length; k = Math.max(e, k + 1)) {
+    const way = Math.sign(zoom[k])
+    for (e = k; e < zoom.length && zoom[e] * way > 0.01; e++);
+    const run = zoom.slice(k, e).map((v) => v * way)
+    if (run.some((_, i) => run.slice(i, i + window).reduce((n, v) => n + v, 0) > PUNCH)) out.push([k, way])
+  }
+  return out
+}
+
 const CELLS = 4 // the picture is divided into CELLS × CELLS parts, to tell a flash from something bright moving by
 
 /** Collects small frames of a video and says how it is cut, zoomed and lit. */
@@ -262,6 +280,7 @@ export class PictureMeter {
   private pyramid: Grey[][] = []
   private cells: Float32Array[] = []
   private looks: Look[] = []
+  private jumps?: Float32Array // change from the frame before
   private readonly w: number
   private readonly h: number
   readonly fps: number
@@ -327,48 +346,77 @@ export class PictureMeter {
     return 1 - (sab - (sa * sb) / n) / Math.sqrt(va * vb)
   }
 
-  /** First frames of new shots: a jump that stands out from the movement around it. */
-  cuts(): number[] {
+  /**
+   * First frames of new shots: a jump that stands out from the movement around it, or the last of a few when black,
+   * burnt or torn frames lie between two shots. Those change the whole picture at once, which movement does not.
+   * `plain`: only the first kind.
+   */
+  cuts(plain = false): number[] {
     const n = this.frames
-    const d = new Float32Array(n)
-    for (let i = 1; i < n; i++) d[i] = this.change(i - 1, i)
+    if (this.jumps?.length !== n) this.jumps = Float32Array.from({ length: n }, (_, i) => (i ? this.change(i - 1, i) : 0))
+    const d = this.jumps
     const out: number[] = []
     const reach = Math.max(3, Math.round(this.fps / 12))
     for (let i = 1; i < n; i++) {
-      let around = 0
-      for (let j = Math.max(1, i - reach); j <= Math.min(n - 1, i + reach); j++) if (j !== i) around = Math.max(around, d[j])
-      if (d[i] > 0.03 && d[i] > 2.2 * around) out.push(i)
+      if (d[i] <= 0.03) continue
+      // with the jumps close to it that are nearly as high
+      let [first, last] = [i, i]
+      for (let j = i - 1; j > 0 && j >= first - reach; j--) if (d[j] >= d[i] / 2.2) first = j
+      for (let j = i + 1; j < n && j <= last + reach; j++) if (d[j] >= d[i] / 2.2) last = j
+      if (first === last || (!plain && d[i] > 0.5 && last - first < this.fps * 0.35 && this.change(first - 1, last) > 0.2)) out.push(last)
+    }
+    // the jumps of one group may disagree on its end
+    return out.sort((p, q) => p - q).filter((c, k) => !(out[k + 1] - c <= reach))
+  }
+
+  /** How the picture moves from frame `a` to `b`, `by` frames at a time. */
+  private follow(a: number, b: number, by: number, skip: [number, number] | null): Motion[] {
+    const out: Motion[] = []
+    let last = still
+    for (let i = a; i + by < b; i += by) {
+      last = motion(this.pyramid[i], this.pyramid[i + by], last, skip)
+      out.push(last)
+      if (last.fit <= FOLLOWED) last = still
     }
     return out
   }
 
-  /** Shots with the zoom inside each. `skip`: rows (0..1) that hold captions. */
+  /**
+   * Shots with the zoom inside each. A zoom punch in a running take starts a new shot like a cut does: talking heads
+   * are kept moving that way. `skip`: rows (0..1) that hold captions.
+   */
   shots(cuts: number[], skip: [number, number] | null = null): Shot[] {
-    const edges = [0, ...cuts, this.frames]
+    const { fps } = this
+    const step = Math.max(1, Math.round(fps / 20))
+    const quarter = Math.max(2, Math.round(fps * 0.2))
+    const takes = [0, ...cuts, this.frames]
     const out: Shot[] = []
-    const quarter = Math.max(2, Math.round(this.fps * 0.2))
-    for (let s = 0; s + 1 < edges.length; s++) {
-      const [a, b] = [edges[s], edges[s + 1]]
-      const grow = (i: number, j: number, from: Motion): Motion => motion(this.pyramid[i], this.pyramid[j], from, skip)
-      const log = (m: Motion): number => (m.fit > 0.3 ? Math.log(Math.hypot(m.scale, m.rot)) : 0)
-      let last = still
-      let jump = 0
-      let i = a
-      for (; i + 1 < b && i - a < quarter; i++) {
-        last = grow(i, i + 1, last)
-        jump += log(last)
-        if (last.fit <= 0.3) last = still
+    for (let s = 0; s + 1 < takes.length; s++) {
+      const [a, b] = [takes[s], takes[s + 1]]
+      const rates = this.follow(a, b, step, skip).map(zoomOf)
+      const usual = (from: number, to: number): number => {
+        const seen = rates.slice(from, to).filter((v) => !Number.isNaN(v))
+        return seen.length > 2 ? median(seen) / step : 0
       }
-      const step = Math.max(1, Math.round(this.fps / 20))
-      const rates: number[] = []
-      for (last = still; i + step < b; i += step) {
-        last = grow(i, i + step, last)
-        if (last.fit > 0.3) rates.push((log(last) * this.fps) / step)
-        else last = still
+      const all = usual(0, rates.length)
+      const starts = [a]
+      for (const [k, way] of punches(rates.map((v) => v - all * step || 0), step / fps)) {
+        // to the frame; what goes the other way first is the jump to where the punch starts
+        const from = a + Math.max(0, k - 1) * step
+        const near = this.follow(from, Math.min(b, from + quarter + 2 * step), 1, skip)
+        const grown = near.map((m) => way * (zoomOf(m) - all) || 0)
+        const at = grown.findIndex((v) => v > Math.max(...grown) / 4)
+        const sum = (i: number, n: number): number => grown.slice(i, i + n).reduce((p, v) => p + v, 0)
+        // a camera moves slower than that, or turns the picture as well
+        const fast = grown.some((_, i) => sum(i, step) > (1.15 * step) / fps) && near.slice(at, at + quarter).every((m) => Math.abs(m.rot) < 0.01)
+        if (fast && sum(at, quarter) > PUNCH && from + at - starts[starts.length - 1] > quarter && b - from - at > quarter) starts.push(from + at)
       }
-      const drift = rates.length > 2 ? median(rates) : 0
-      jump -= (drift * Math.min(quarter, b - a - 1)) / this.fps
-      out.push({ start: round(a / this.fps), end: round(b / this.fps), punch: round(Math.exp(jump)), drift: round(Math.exp(drift) - 1) })
+      starts.forEach((from, k) => {
+        const to = starts[k + 1] ?? b
+        const drift = usual(Math.ceil((from + quarter - a) / step), Math.floor((to - a) / step))
+        const jump = this.follow(from, Math.min(to, from + quarter + 1), 1, skip).reduce((n, m) => n + (zoomOf(m) || 0) - drift, 0)
+        out.push({ start: round(from / fps), end: round(to / fps), punch: round(Math.exp(jump)), drift: round(Math.exp(drift * fps) - 1) })
+      })
     }
     return out
   }
