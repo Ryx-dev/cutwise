@@ -1772,6 +1772,45 @@ const defs: ComponentDef[] = [
     }
   },
   {
+    name: 'flash',
+    label: 'Flash',
+    category: 'Effects',
+    description: 'A short hit of light or color over everything below it, for a beat, a reaction or a key word. Put it at the moment of the hit.',
+    defaultDuration: 0.42,
+    still: 0.12,
+    props: {
+      color: prop.color('Color', '#ffffff', 'White lights the picture up, a strong color tints it'),
+      strength: prop.num('Strength', 2.1, 0, 4, 0.05, 'How many times brighter that color gets at the peak. The other modes: opacity, up to 1'),
+      rise: prop.num('Rise', 0.12, 0, 1, 0.01, 'Seconds to the peak'),
+      mode: prop.select('Mode', 'light', ['light', 'cover', 'add', 'overlay'], 'light = like a lamp in the scene, cover = paint, add = glow, overlay = colored contrast')
+    },
+    render({ ctx, W, H, t, duration, props }) {
+      const rise = clamp(num(props, 'rise', 0.12), 0, duration)
+      const e = t < rise ? t / rise : 1 - win(t, rise, duration - rise)
+      const strength = Math.max(0, num(props, 'strength', 2.1))
+      const mode = str(props, 'mode')
+      const color = (rgb(col(props, 'color', '#ffffff')) ?? [255, 255, 255]).slice(0, 3)
+      const blend = ({ cover: 'source-over', add: 'lighter', overlay: 'overlay' } as Record<string, GlobalCompositeOperation>)[mode]
+      if (blend) {
+        ctx.globalCompositeOperation = blend
+        ctx.globalAlpha *= Math.min(1, strength) * e
+        ctx.fillStyle = `rgb(${color.join(',')})`
+        ctx.fillRect(0, 0, W, H)
+        return
+      }
+      // the picture times a gain per color channel: multiply can only darken, color-dodge divides by 1 - source
+      const gain = color.map((c) => 1 + ((c / 255) * strength - 1) * e)
+      const pass = (op: GlobalCompositeOperation, f: (g: number) => number): void => {
+        const c = gain.map((g) => Math.round(f(g) * 255))
+        ctx.globalCompositeOperation = op
+        ctx.fillStyle = `rgb(${c.join(',')})`
+        ctx.fillRect(0, 0, W, H)
+      }
+      if (gain.some((g) => g < 1)) pass('multiply', (g) => Math.min(1, g))
+      if (gain.some((g) => g > 1)) pass('color-dodge', (g) => 1 - 1 / Math.max(1, g))
+    }
+  },
+  {
     name: 'film-grain',
     label: 'Film grain',
     category: 'Effects',

@@ -23,12 +23,13 @@
   overflow-y: auto;
   scrollbar-width: none;
   border-right: 1px solid var(--border);
+  container-type: size;
 }
 .lp-rail [role='tab'] {
   display: flex;
   /* closer together in a low window, so that all of them fit */
   flex: 0 1 52px;
-  min-height: 42px;
+  min-height: 36px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -49,6 +50,17 @@
 }
 .lp-rail [role='tab']:focus-visible {
   outline-offset: -3px;
+}
+/* eight tabs beside the tallest timeline */
+@container (max-height: 330px) {
+  .lp-rail [role='tab'] {
+    min-height: 32px;
+    gap: 1px;
+  }
+  .lp-rail [role='tab'] svg {
+    width: 16px;
+    height: 16px;
+  }
 }
 .lp-panel {
   flex: 1;

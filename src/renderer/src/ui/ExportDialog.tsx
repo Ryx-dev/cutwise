@@ -1,7 +1,7 @@
 // Export: pick file, size, frame rate and quality; shows progress while rendering.
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { projectDuration } from '../../../shared/ops.ts'
-import { cancelExport, exportVideo } from '../engine/exporter.ts'
+import { cancelExport, exportRunning, exportVideo } from '../engine/exporter.ts'
 import { attempt, errText, projectState, setUi, toast, uiState } from '../store.ts'
 import { Dialog } from './common.tsx'
 
@@ -62,6 +62,7 @@ export default function ExportDialog(): ReactNode {
     setPicked(f)
   }
   const start = (): void => {
+    if (exportRunning()) return toast('A comparison is being rendered. Export when it is done.', 'error')
     const file = path.trim().replace(/^"(.*)"$/, '$1')
     exportVideo({ outPath: /\.mp4$/i.test(file) ? file : `${file}.mp4`, replace: file === picked, crf, fps: fps || undefined, width: even(p.width * scale), height: even(p.height * scale) }).then(
       (out) => uiState.get().showExport || toast(`Exported ${out.split(/[\\/]/).pop()}`),

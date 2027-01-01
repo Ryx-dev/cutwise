@@ -4,7 +4,7 @@ import { clipEnd } from '../../../shared/ops.ts'
 import { clamp, ease, propAt } from '../../../shared/anim.ts'
 import { COMPONENTS, componentDefaults, stillAt } from './components.ts'
 import { chromaKey } from './chroma.ts'
-import { applyCase, applyShadow, clearShadow, drawTextBlock, roundRectPath, setupFont, wrapLines } from './text.ts'
+import { applyCase, drawTextBlock, evenLines, paintText, roundRectPath, setupFont, wrapLines } from './text.ts'
 
 export type Drawable = HTMLVideoElement | HTMLImageElement | ImageBitmap | HTMLCanvasElement
 
@@ -262,9 +262,27 @@ function drawTransition(ctx: CanvasRenderingContext2D, p: Project, a: Clip, b: C
   drawClip(ctx, p, b, t, o, B)
 }
 
+const sharpeners = new Set<string>()
+/** The picture minus a soft copy of it (3 project px), as an SVG filter in this page: the filter of a canvas can point to it. */
+function sharpener(amount: number, pxScale: number): string {
+  const radius = Math.max(3, Math.round(30 * pxScale)) // tenths of a px
+  const strength = Math.round(amount * 100)
+  const id = `sharpen-${strength}-${radius}`
+  if (!sharpeners.has(id)) {
+    sharpeners.add(id)
+    // `over` fills the soft copy where it fades out at the edges, which would get a bright rim otherwise
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${radius / 10}" result="soft"/><feComposite in="soft" in2="SourceGraphic" operator="over" result="full"/><feComposite in="SourceGraphic" in2="full" operator="arithmetic" k2="${1 + strength / 100}" k3="${-strength / 100}"/></filter></svg>`
+    )
+  }
+  return id
+}
+
 export function filterString(f: Partial<Filters> | undefined, extraBlur: number, pxScale: number): string {
   const parts: string[] = []
   if (f) {
+    if (f.sharpen) parts.push(`url(#${sharpener(f.sharpen, pxScale)})`)
     if (f.brightness !== undefined && f.brightness !== 1) parts.push(`brightness(${f.brightness})`)
     if (f.contrast !== undefined && f.contrast !== 1) parts.push(`contrast(${f.contrast})`)
     if (f.saturation !== undefined && f.saturation !== 1) parts.push(`saturate(${f.saturation})`)
@@ -458,8 +476,13 @@ function drawCaptions(ctx: CanvasRenderingContext2D, c: Clip, local: number, W: 
   if (!seg) return
   const s = cap.style
   if (cap.mode === 'phrase') {
-    drawTextBlock(ctx, seg.text, s, W, pxScale)
-    return
+    const pop = cap.pop?.[Math.floor((local - seg.start) * 60 + 1e-3)] ?? 1
+    ctx.scale(pop, pop)
+    pxScale *= pop
+    if (s.background || !seg.words?.some((w) => w.color)) {
+      drawTextBlock(ctx, seg.text, s, W, pxScale)
+      return
+    }
   }
   const words = segmentWords(seg)
   let active = words.findIndex((w) => local >= w.start && local < w.end)
@@ -467,17 +490,20 @@ function drawCaptions(ctx: CanvasRenderingContext2D, c: Clip, local: number, W: 
   if (cap.mode === 'word') {
     const w = words[active]
     const since = local - w.start
-    const pop = since < 0.12 ? 0.75 + (since / 0.12) * 0.33 : since < 0.2 ? 1.08 - ((since - 0.12) / 0.08) * 0.08 : 1
+    const pop = cap.pop ? (cap.pop[Math.floor(since * 60 + 1e-3)] ?? 1) : since < 0.12 ? 0.75 + (since / 0.12) * 0.33 : since < 0.2 ? 1.08 - ((since - 0.12) / 0.08) * 0.08 : 1
+    // a long word gets smaller instead of running out of the picture
+    setupFont(ctx, s)
+    const size = pop * Math.min(1, (s.maxWidth * W) / Math.max(1, ctx.measureText(applyCase(w.text, s)).width + 2 * (s.stroke?.width ?? 0)))
     ctx.save()
-    ctx.scale(pop, pop)
-    drawTextBlock(ctx, w.text, { ...s, color: cap.highlightColor || s.color }, W, pxScale * pop)
+    ctx.scale(size, size)
+    drawTextBlock(ctx, w.text, { ...s, maxWidth: Infinity, color: w.color ?? (cap.highlightColor || s.color) }, W, pxScale * size)
     ctx.restore()
     return
   }
-  // karaoke: whole phrase, active word highlighted and slightly enlarged
+  // karaoke: whole phrase, active word highlighted and slightly enlarged. build: words fade in and stay. phrase: words have colors
   setupFont(ctx, s)
   const texts = words.map((w) => applyCase(w.text, s))
-  const lines = wrapLines(ctx, texts.join(' '), s.maxWidth * W)
+  const lines = (cap.mode === 'build' ? evenLines : wrapLines)(ctx, texts.join(' '), s.maxWidth * W)
   const lineH = s.fontSize * s.lineHeight
   const space = ctx.measureText(' ').width
   let wi = 0
@@ -489,27 +515,20 @@ function drawCaptions(ctx: CanvasRenderingContext2D, c: Clip, local: number, W: 
     let x = s.align === 'left' ? -s.maxWidth * W * 0.5 : s.align === 'right' ? s.maxWidth * W * 0.5 - total : -total / 2
     const y = top + lineH * (li + 0.5)
     lineWords.forEach((lw, k) => {
-      const isActive = wi === active
+      const word = words[wi]
+      const isActive = cap.mode === 'karaoke' && wi === active
       const cx = x + widths[k] / 2
       ctx.save()
       ctx.translate(cx, y)
       if (isActive) ctx.scale(1.08, 1.08)
+      if (cap.mode === 'build' && word) ctx.globalAlpha *= clamp((local - word.start) / Math.max(0.001, cap.fade ?? 0.11), 0, 1)
       ctx.textAlign = 'center'
       if (s.background) {
         ctx.fillStyle = s.background.color
         roundRectPath(ctx, -widths[k] / 2 - s.background.padding, -lineH / 2, widths[k] + s.background.padding * 2, lineH, s.background.radius)
         ctx.fill()
       }
-      applyShadow(ctx, s, pxScale)
-      if (s.stroke && s.stroke.width > 0) {
-        ctx.lineJoin = 'round'
-        ctx.lineWidth = s.stroke.width * 2
-        ctx.strokeStyle = s.stroke.color
-        ctx.strokeText(lw, 0, 0)
-        clearShadow(ctx)
-      }
-      ctx.fillStyle = isActive ? cap.highlightColor : s.color
-      ctx.fillText(lw, 0, 0)
+      paintText(ctx, lw, 0, 0, s, isActive ? cap.highlightColor : (word?.color ?? s.color), pxScale)
       ctx.restore()
       x += widths[k] + space
       wi++

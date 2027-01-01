@@ -1,5 +1,5 @@
 // Shared interface pieces: icon buttons, tabs, sliders, menus, dialogs and the toast.
-import { useEffect, useId, useLayoutEffect, useRef, type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Check, X, createLucideIcon, type LucideIcon } from 'lucide-react'
 import { attempt, questionState, slice, uiState } from '../store.ts'
 
@@ -21,6 +21,12 @@ export const TrimEnd = createLucideIcon('trim-end', [
 export const Transition = createLucideIcon('transition', [
   ['path', { d: 'M3 6.5v11a1 1 0 0 0 1.6.8L12 12 4.6 5.7A1 1 0 0 0 3 6.5Z', key: 'a' }],
   ['path', { d: 'M21 6.5v11a1 1 0 0 1-1.6.8L12 12l7.4-6.3a1 1 0 0 1 1.6.8Z', key: 'b' }]
+])
+/** An upright video and its copy, still to be filled. */
+export const Mimic = createLucideIcon('mimic', [
+  ['rect', { x: '3', y: '3', width: '11', height: '18', rx: '2', key: 'a' }],
+  ['path', { d: 'm7 9 4 3-4 3Z', key: 'b' }],
+  ['path', { d: 'M18 3h1a2 2 0 0 1 2 2v1.5M21 10.5v3M21 17.5V19a2 2 0 0 1-2 2h-1', key: 'c' }]
 ])
 
 // ---------- buttons, tabs, sliders ----------
@@ -75,6 +81,25 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, panel, ve
 export function Slider({ value, min, max, origin = min, style, ...rest }: Omit<ComponentProps<'input'>, 'type'> & { value: number; min: number; max: number; origin?: number }): ReactNode {
   const pct = (v: number): string => `${(100 * (Math.min(max, Math.max(min, v)) - min)) / (max - min)}%`
   return <input type="range" min={min} max={max} value={value} style={{ '--a': pct(Math.min(origin, value)), '--b': pct(Math.max(origin, value)), ...style } as CSSProperties} {...rest} />
+}
+
+/** A field for a web address with its button. */
+export function LinkForm({ label, button, disabled, onAdd }: { label: string; button: string; disabled?: boolean; onAdd: (url: string) => void }): ReactNode {
+  const [url, setUrl] = useState('')
+  return (
+    <form
+      className="row"
+      onSubmit={(e) => {
+        e.preventDefault()
+        onAdd(url.trim())
+      }}
+    >
+      <input className="input grow" type="url" name="media-link" required autoFocus autoComplete="off" pattern="https?://.+" title="A link that starts with http:// or https://" placeholder="https://…" aria-label={label} value={url} onChange={(e) => setUrl(e.target.value)} />
+      <button className="btn" type="submit" disabled={disabled}>
+        {button}
+      </button>
+    </form>
+  )
 }
 
 // ---------- menus ----------

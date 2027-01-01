@@ -12,6 +12,7 @@ import { importSources, shapeFor } from '../actions.ts'
 import { renderStill } from '../engine/snapshot.ts'
 import { exportRunning, exportVideo } from '../engine/exporter.ts'
 import { pause, play } from '../engine/player.ts'
+import { MIMIC_HANDLERS } from './mimic.ts'
 
 // Handlers run only after validateArgs checked the arguments against the tool schema.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -225,7 +226,7 @@ function applyProps(p: Project, c: Clip, props: A): void {
         const o = objArg(v, k)
         if (o.preset !== undefined) applyCaptionPreset(c, String(o.preset))
         if (o.mode !== undefined) {
-          if (!['phrase', 'karaoke', 'word'].includes(String(o.mode))) throw new Error('captions.mode must be phrase, karaoke or word')
+          if (!['phrase', 'karaoke', 'word', 'build'].includes(String(o.mode))) throw new Error('captions.mode must be phrase, karaoke, word or build')
           c.captions.mode = o.mode as CaptionMode
         }
         if (o.highlightColor !== undefined) c.captions.highlightColor = String(o.highlightColor)
@@ -925,7 +926,7 @@ const HANDLERS: Record<string, (a: A) => Out | Promise<Out>> = {
   }
 }
 
-const NOT_IN_BATCH = new Set(['batch', 'history', 'export_video'])
+const NOT_IN_BATCH = new Set(['batch', 'history', 'export_video', 'mimic_check'])
 /** Tools that change the clips they name, which a locked track forbids. */
 const EDITS_CLIPS = new Set(['update_clips', 'set_keyframes', 'split', 'trim_clip', 'delete_clips', 'remove_silences', 'remove_words', 'auto_duck', 'clip_action'])
 function assertUnlocked(a: A): void {
@@ -940,7 +941,7 @@ const DEFS = new Map(TOOLS.map((t) => [t.name, t]))
 
 async function run(name: string, args: unknown): Promise<ToolContent[]> {
   const def = DEFS.get(name)
-  const handler = HANDLERS[name]
+  const handler = HANDLERS[name] ?? MIMIC_HANDLERS[name]
   if (!def || !handler) throw new Error(`Unknown tool "${name}".`)
   const problems = validateArgs(def.inputSchema, args ?? {})
   if (problems.length) throw new Error(`Invalid arguments for ${name}: ${problems.join('; ')}`)

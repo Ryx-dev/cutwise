@@ -2,7 +2,7 @@
 // decoded by ffmpeg (frame readers) for video, and lets ffmpeg mix the soundtrack.
 import type { AudioMixInput, Clip, Project } from '../../../shared/types.ts'
 import { clipEnd, projectDuration, timelineToSource } from '../../../shared/ops.ts'
-import { errText, projectState, setUi, uiState } from '../store.ts'
+import { errText, projectState, setUi, type ExportJobState } from '../store.ts'
 import { fileExists, imageEl } from './media-pool.ts'
 import { handleAfter, renderFrame, type Drawable } from './render.ts'
 
@@ -15,6 +15,8 @@ export interface ExportRequest {
   height?: number
   start?: number
   end?: number
+  /** Told about the progress instead of the export dialog. */
+  report?: (job: ExportJobState) => void
 }
 
 let cancelRequested = false
@@ -75,7 +77,9 @@ export async function exportVideo(req: ExportRequest): Promise<string> {
   if (duration <= 0.04) throw new Error('Nothing to export: the timeline is empty.')
   running = true
   cancelRequested = false
-  setUi({ exportJob: { status: 'running', progress: 0, outPath: req.outPath } })
+  let progress = 0
+  const report = (job: Omit<ExportJobState, 'progress'>): void => (req.report ?? ((exportJob) => setUi({ exportJob })))({ ...job, progress })
+  report({ status: 'running', outPath: req.outPath })
   const api = window.api
   const readers = new Map<string, string>()
   const workers = Array.from({ length: 4 }, () => new Worker(new URL('./encode-worker.ts', import.meta.url), { type: 'module' }))
@@ -143,22 +147,25 @@ export async function exportVideo(req: ExportRequest): Promise<string> {
         await sent
         ;(sent = api.exportFrame(job, jpeg)).catch(() => undefined) // ffmpeg takes it while the next frame is drawn; errors as above
       }
-      if (i % 5 === 0) setUi({ exportJob: { status: 'running', progress: i / total, outPath: req.outPath } })
+      progress = i / total
+      if (i % 5 === 0) report({ status: 'running', outPath: req.outPath })
     }
     await sent
     for (const jpeg of compressing) await api.exportFrame(job, await jpeg)
     for (const id of readers.values()) void api.frameReaderClose(id)
     readers.clear()
-    setUi({ exportJob: { status: 'running', progress: 0.999, outPath: req.outPath, message: 'Finishing…' } })
+    progress = 0.999
+    report({ status: 'running', outPath: req.outPath, message: 'Finishing…' })
     const out = await api.exportFinish(job)
-    setUi({ exportJob: { status: 'done', progress: 1, outPath: out } })
+    progress = 1
+    report({ status: 'done', outPath: out })
     return out
   } catch (e) {
     await next?.catch(() => undefined) // it may be opening one more reader
     for (const id of readers.values()) void api.frameReaderClose(id)
     if (job) await api.exportCancel(job).catch(() => undefined)
     const msg = errText(e)
-    setUi({ exportJob: { status: msg === 'cancelled' ? 'cancelled' : 'error', progress: uiState.get().exportJob?.progress ?? 0, message: msg } })
+    report({ status: msg === 'cancelled' ? 'cancelled' : 'error', message: msg })
     throw e
   } finally {
     for (const w of workers) w.terminate()

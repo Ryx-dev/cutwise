@@ -28,6 +28,20 @@ export function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth:
   return out
 }
 
+/** As few lines as wrapLines makes, but about equally long: no single word is left over. */
+export function evenLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  let best = wrapLines(ctx, text, maxWidth)
+  if (best.length < 2) return best
+  let [low, high] = [0, maxWidth]
+  for (let i = 0; i < 7; i++) {
+    const middle = (low + high) / 2
+    const lines = wrapLines(ctx, text, middle)
+    if (lines.length > best.length) low = middle
+    else [best, high] = [lines, middle]
+  }
+  return best
+}
+
 export function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   ctx.beginPath()
   ctx.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2)))
@@ -52,6 +66,27 @@ export function clearShadow(ctx: CanvasRenderingContext2D): void {
   ctx.shadowBlur = 0
   ctx.shadowOffsetX = 0
   ctx.shadowOffsetY = 0
+}
+
+/** One piece of text with its shadow, outline and glow. Leaves the canvas state changed: save it first. */
+export function paintText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, s: TextStyle, color: string, pxScale: number): void {
+  if (!s.background) applyShadow(ctx, s, pxScale)
+  if (s.stroke && s.stroke.width > 0) {
+    ctx.lineJoin = s.stroke.join ?? 'round'
+    ctx.miterLimit = 4
+    ctx.lineWidth = s.stroke.width * 2
+    ctx.strokeStyle = s.stroke.color
+    ctx.strokeText(text, x, y)
+    clearShadow(ctx)
+  }
+  ctx.fillStyle = color
+  ctx.fillText(text, x, y)
+  if (s.glow) {
+    clearShadow(ctx)
+    ctx.shadowColor = color
+    ctx.shadowBlur = s.glow * pxScale
+    ctx.fillText(text, x, y)
+  }
 }
 
 /** Draw a styled text block centered on the origin. `chars` (0..1) reveals text progressively. Returns block size. */
@@ -82,17 +117,7 @@ export function drawTextBlock(ctx: CanvasRenderingContext2D, raw: string, s: Tex
     budget -= line.length
     const y = top + lineH * (i + 0.5)
     ctx.save()
-    if (!s.background) applyShadow(ctx, s, pxScale)
-    if (s.stroke && s.stroke.width > 0) {
-      ctx.lineJoin = 'round'
-      ctx.miterLimit = 2
-      ctx.lineWidth = s.stroke.width * 2
-      ctx.strokeStyle = s.stroke.color
-      ctx.strokeText(shown, x, y)
-      clearShadow(ctx)
-    }
-    ctx.fillStyle = s.color
-    ctx.fillText(shown, x, y)
+    paintText(ctx, shown, x, y, s, s.color, pxScale)
     ctx.restore()
   })
   return { w: blockW, h: blockH }

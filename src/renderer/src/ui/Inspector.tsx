@@ -683,6 +683,7 @@ const FILTER_ROWS: { key: keyof Filters; label: string; min: number; max: number
   { key: 'contrast', label: 'Contrast', min: 0, max: 2, step: 0.01, display: 100, unit: '%' },
   { key: 'saturation', label: 'Saturation', min: 0, max: 2, step: 0.01, display: 100, unit: '%' },
   { key: 'hue', label: 'Hue', min: -180, max: 180, step: 1, unit: '°' },
+  { key: 'sharpen', label: 'Sharpen', min: 0, max: 1, step: 0.01, display: 100, unit: '%' },
   { key: 'blur', label: 'Blur', min: 0, max: 40, step: 0.5, unit: ' px' },
   { key: 'grayscale', label: 'Grayscale', min: 0, max: 1, step: 0.01, display: 100, unit: '%' },
   { key: 'sepia', label: 'Sepia', min: 0, max: 1, step: 0.01, display: 100, unit: '%' },
@@ -955,7 +956,11 @@ function retext(s: CaptionSegment, text: string): void {
     return
   }
   const step = (s.end - s.start) / Math.max(1, tokens.length)
-  s.words = tokens.map((w, i) => ({ start: ops.round(s.start + i * step), end: ops.round(s.start + (i + 1) * step), text: w }))
+  const old = s.words ?? []
+  s.words = tokens.map((w, i) => {
+    const color = (old.length === 1 ? old[0] : old.find((o) => o.text === w))?.color
+    return { start: ops.round(s.start + i * step), end: ops.round(s.start + (i + 1) * step), text: w, ...(color && { color }) }
+  })
 }
 
 const CaptionRow = memo(function CaptionRow({ clipId, offset, seg, i }: { clipId: string; offset: number; seg: CaptionSegment; i: number }): ReactNode {
@@ -1013,7 +1018,8 @@ function CaptionStyle({ clip }: { clip: Clip }): ReactNode {
           if (!pr) return
           edit(clip.id, 'cc:preset', (c) => {
             if (!c.captions) return
-            Object.assign(c.captions, { preset: id, mode: pr.mode, highlightColor: pr.highlightColor, style: defaultTextStyle(pr.style) })
+            Object.assign(c.captions, { preset: id, mode: pr.mode, highlightColor: pr.highlightColor, style: defaultTextStyle(pr.style), pop: undefined, fade: undefined })
+            for (const s of c.captions.segments) for (const w of s.words ?? []) delete w.color
             c.transform.y = pr.y
           })
         }}
@@ -1024,7 +1030,8 @@ function CaptionStyle({ clip }: { clip: Clip }): ReactNode {
         options={[
           { value: 'karaoke', label: 'Phrase, spoken word highlighted' },
           { value: 'phrase', label: 'Phrase' },
-          { value: 'word', label: 'One word at a time' }
+          { value: 'word', label: 'One word at a time' },
+          { value: 'build', label: 'Words fade in and stay' }
         ]}
         onChange={(m) => setCap('mode', (c) => void (c.mode = m as CaptionMode))}
       />

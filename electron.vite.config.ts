@@ -8,7 +8,8 @@ export default defineConfig({
       rolldownOptions: {
         input: {
           index: resolve('src/main/index.ts'),
-          transcriber: resolve('src/main/transcriber.ts')
+          transcriber: resolve('src/main/transcriber.ts'),
+          measurer: resolve('src/main/measurer.ts')
         }
       }
     }

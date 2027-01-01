@@ -41,6 +41,8 @@ export function keyframeExpr(kfs: Keyframe[]): string {
   return `if(lt(t,${n(k[0].t)}),${n(k[0].v)},${e})`
 }
 
+/** Mono goes to both speakers at full level, as in the preview (a plain upmix is 3 dB quieter). */
+export const STEREO = 'aformat=channel_layouts=mono|stereo,pan=stereo|FL=FL+FC|FR=FR+FC'
 const RATE = 48000
 const samples = (t: number): number => Math.max(0, Math.round(t * RATE))
 // a file is read by one decoder unless its clips are further apart than this (seconds)
@@ -74,8 +76,7 @@ export function buildAudioMix(inputs: AudioMixInput[], firstIndex: number, total
         source.set(u, { label: `s${k}_${j}`, from: g.from })
         return `[s${k}_${j}]`
       })
-      // mono goes to both speakers at full level, as in the preview (a plain upmix is 3 dB quieter)
-      chains.push(`[${firstIndex + k}:a]aformat=channel_layouts=mono|stereo,pan=stereo|FL=FL+FC|FR=FR+FC,aresample=${RATE}:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=${outs.length}${outs.join('')}`)
+      chains.push(`[${firstIndex + k}:a]${STEREO},aresample=${RATE}:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=${outs.length}${outs.join('')}`)
       k++
     }
   }
@@ -106,7 +107,9 @@ export function buildAudioMix(inputs: AudioMixInput[], firstIndex: number, total
     chains.push(`${segs.join('')}concat=n=${segs.length}:v=0:a=1${lead > 0 ? `,adelay=delays=${lead}S:all=1` : ''}[lane${li}]`)
     return `[lane${li}]`
   })
-  const tail = `apad,atrim=0:${n(total)}[aout]`
+  // what would clip is turned down for that moment; everything below full scale stays as it is. The silence at the end
+  // has a length: ffmpeg does not always end when it could go on forever (two clips of one file with different ends)
+  const tail = `alimiter=limit=1:attack=2:release=60:level=false:latency=true,atrim=0:${n(total)},apad=whole_dur=${n(total)}[aout]`
   const mix = laneLabels.length === 1 ? `${laneLabels[0]}${tail}` : `${laneLabels.join('')}amix=inputs=${laneLabels.length}:normalize=0:dropout_transition=0,${tail}`
   return { args, filter: [...chains, mix].join(';'), label: '[aout]' }
 }

@@ -99,8 +99,9 @@
   align-items: center;
   gap: 6px;
   min-height: 26px;
-  margin: 0 -6px;
-  padding: 0 6px;
+  /* 2 px on the right is all the list has: more would make it scroll sideways */
+  margin: 0 -2px 0 -6px;
+  padding: 0 2px 0 6px;
   border-radius: var(--radius-sm);
   list-style: none;
   white-space: nowrap;

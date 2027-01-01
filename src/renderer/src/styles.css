@@ -3,6 +3,10 @@
 @import '@fontsource/montserrat/800.css';
 @import '@fontsource/montserrat/900.css';
 @import '@fontsource/bebas-neue/400.css';
+@import '@fontsource/anton/400.css';
+@import '@fontsource/poppins/600.css';
+@import '@fontsource/poppins/800.css';
+@import '@fontsource/poppins/900.css';
 
 /* Neutral greys so footage is the only saturated thing on screen; one accent, for the active choice. */
 :root {
@@ -112,10 +116,10 @@ body {
     color 0.12s ease,
     transform 0.12s var(--ease-out);
 }
-.btn:active:not(:disabled) {
+.btn:active:not(:disabled, [aria-disabled='true']) {
   transform: scale(0.97);
 }
-.btn:disabled {
+.btn:is(:disabled, [aria-disabled='true']) {
   color: var(--muted);
   opacity: 0.55;
   cursor: default;
@@ -155,16 +159,16 @@ body {
   color: var(--danger);
 }
 @media (hover: hover) and (pointer: fine) {
-  .btn:hover:not(:disabled) {
+  .btn:hover:not(:disabled, [aria-disabled='true']) {
     background: var(--hover);
   }
-  .btn.primary:hover:not(:disabled) {
+  .btn.primary:hover:not(:disabled, [aria-disabled='true']) {
     background: var(--accent-2);
   }
-  .btn.primary.danger:hover:not(:disabled) {
+  .btn.primary.danger:hover:not(:disabled, [aria-disabled='true']) {
     background: #da434b;
   }
-  .btn.ghost:hover:not(:disabled) {
+  .btn.ghost:hover:not(:disabled, [aria-disabled='true']) {
     background: var(--panel-3);
     color: var(--text);
   }
@@ -172,7 +176,7 @@ body {
     background: rgba(44, 197, 189, 0.22);
     color: var(--accent-2);
   }
-  .btn.danger:not(.primary):hover:not(:disabled) {
+  .btn.danger:not(.primary):hover:not(:disabled, [aria-disabled='true']) {
     color: var(--danger);
   }
 }
@@ -663,7 +667,7 @@ input[type='checkbox'] {
     scroll-behavior: auto !important;
     transition-property: opacity, color, background-color, border-color, display, overlay !important;
   }
-  .btn:active:not(:disabled),
+  .btn:active:not(:disabled, [aria-disabled='true']),
   .tile:active {
     transform: none;
   }

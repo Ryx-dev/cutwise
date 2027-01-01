@@ -4,6 +4,7 @@ import { defaultTextStyle, newProject } from '../src/shared/defaults.ts'
 import { addGenericClip } from '../src/shared/ops.ts'
 import type { Project } from '../src/shared/types.ts'
 import { renderFrame } from '../src/renderer/src/engine/render.ts'
+import { evenLines, wrapLines } from '../src/renderer/src/engine/text.ts'
 
 /** The texts a frame draws, each with its opacity. */
 function texts(p: Project, t: number, editing?: string[]): { text: string; alpha: number }[] {
@@ -31,4 +32,12 @@ test('a component being edited shows past its own entrance on its first frame', 
   assert.ok(texts(p, 1, [c.id]).every((x) => x.alpha === 1))
   c.component = 'countdown'
   assert.equal(texts(p, 1, [c.id])[0].text, '3')
+})
+
+test('building captions break into even lines', () => {
+  const ctx = { measureText: (s: string) => ({ width: s.length }) } as CanvasRenderingContext2D
+  assert.deepEqual(wrapLines(ctx, 'YOU WANT TO MARRY HER?', 17), ['YOU WANT TO MARRY', 'HER?'])
+  assert.deepEqual(evenLines(ctx, 'YOU WANT TO MARRY HER?', 17), ['YOU WANT TO', 'MARRY HER?'])
+  assert.deepEqual(evenLines(ctx, "THAT'S OUR WEDDING CEREMONY", 17), ["THAT'S OUR", 'WEDDING CEREMONY'])
+  assert.deepEqual(evenLines(ctx, 'YOU GET IT!', 17), ['YOU GET IT!'])
 })

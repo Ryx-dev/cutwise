@@ -13,11 +13,13 @@ import { killAll, registerExportIpc } from './export.ts'
 import { ffmpegPath, killTools } from './ffmpeg.ts'
 import { stopTranscriber } from './transcribe.ts'
 import { startMcpServer, type McpHttp, type ToolCaller } from './mcp-server.ts'
-import { disposeAgent, findAgy, findClaude, registerAgentIpc } from './agents/index.ts'
+import { disposeAgent, findAgy, findClaude, registerAgentIpc, type AgentHost } from './agents/index.ts'
+import { registerMimicIpc, stopMimic } from './mimic.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const unpacked = (p: string): string => p.replace(/([\\/])app\.asar([\\/])/, '$1app.asar.unpacked$2')
-const bridgePath = unpacked(join(app.getAppPath(), 'resources', 'mcp-bridge.cjs'))
+const resources = unpacked(join(app.getAppPath(), 'resources'))
+const bridgePath = join(resources, 'mcp-bridge.cjs')
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }])
 
@@ -216,7 +218,9 @@ else {
       mcpError = e instanceof Error ? e.message : String(e)
       console.error('MCP server failed to start', e)
     }
-    registerAgentIpc({ mcpUrl: mcp?.url ?? '', token: s.mcpToken, bridgePath, version: app.getVersion(), target: () => win?.webContents ?? null })
+    const host: AgentHost = { mcpUrl: mcp?.url ?? '', token: s.mcpToken, bridgePath, version: app.getVersion(), target: () => win?.webContents ?? null }
+    registerAgentIpc(host)
+    registerMimicIpc(host, resources)
     createWindow()
     app.on('activate', () => {
       if (!BrowserWindow.getAllWindows().length) createWindow()
@@ -226,6 +230,7 @@ else {
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', () => {
     disposeAgent()
+    stopMimic()
     killAll()
     killTools()
     stopTranscriber()

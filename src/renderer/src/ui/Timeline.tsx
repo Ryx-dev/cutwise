@@ -259,7 +259,8 @@ const ClipItem = memo(function ClipItem({ clip, zoom, top, height, dim, locked, 
         {clip.muted && ops.hasTime(clip) && <VolumeX size={12} />}
         {clip.freeze && <Snowflake size={12} />}
         {Math.abs(speed - 1) > 1e-3 && <b>{Number(speed.toFixed(2))}×</b>}
-        <span>{clipLabel(clip)}</span>
+        {/* a narrower clip would show a sliver of the first letter */}
+        {width > 33 && <span>{clipLabel(clip)}</span>}
       </div>
       {keys.map((t) => (
         <i key={t} className="tl-key" style={{ left: t * zoom }} />

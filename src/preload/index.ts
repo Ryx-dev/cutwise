@@ -49,7 +49,21 @@ const api: CutwiseApi = {
   agentWarm: () => ipcRenderer.invoke('agent:warm'),
   agentReset: () => ipcRenderer.invoke('agent:reset'),
   agentPermission: (requestId, optionId) => ipcRenderer.send('agent:permission', requestId, optionId),
-  onAgentEvent: (cb) => listen('agent:event', cb)
+  onAgentEvent: (cb) => listen('agent:event', cb),
+
+  mimicMeasure: (path, rows) => ipcRenderer.invoke('mimic:measure', path, rows),
+  mimicStudy: (path, parts) => ipcRenderer.invoke('mimic:study', path, parts),
+  mimicFrames: (path, times, width, rows) => ipcRenderer.invoke('mimic:frames', path, times, width, rows),
+  mimicLoudness: (path, from, seconds) => ipcRenderer.invoke('mimic:loudness', path, from, seconds),
+  mimicStyles: () => ipcRenderer.invoke('mimic:styles'),
+  mimicSave: (style) => ipcRenderer.invoke('mimic:save', style),
+  mimicDelete: (id) => ipcRenderer.invoke('mimic:delete', id),
+  mimicKit: (id) => ipcRenderer.invoke('mimic:kit', id),
+  mimicCheckPath: (keep) => ipcRenderer.invoke('mimic:checkPath', keep),
+  mimicClaude: (prompt) => ipcRenderer.invoke('mimic:claude', prompt),
+  mimicCancel: (path, study) => ipcRenderer.send('mimic:cancel', path, study),
+  onMimicProgress: (cb) => listen('mimic:progress', cb),
+  onMimicEvent: (cb) => listen('mimic:event', cb)
 }
 
 contextBridge.exposeInMainWorld('api', api)

@@ -1,6 +1,7 @@
 // Core project model shared by main, renderer, MCP tools and tests.
 // Units: time in seconds; x/y positions are 0..1 fractions of the canvas (clip center);
 // sizes (fontSize, shape width/height, stroke widths) are pixels at project resolution.
+import type { MimicEdit } from './mimic-edit.ts'
 
 export type ClipType = 'video' | 'audio' | 'image' | 'text' | 'shape' | 'component' | 'captions'
 export type TrackKind = 'visual' | 'audio'
@@ -22,6 +23,7 @@ export interface Filters {
   contrast: number // 1 = unchanged
   saturation: number // 1 = unchanged
   hue: number // degrees
+  sharpen: number // 0 = none, 1 = strong
   blur: number // px
   grayscale: number // 0..1
   sepia: number // 0..1
@@ -83,9 +85,10 @@ export interface TextStyle {
   letterSpacing: number // px
   maxWidth: number // 0..1 of canvas width, wraps text
   uppercase: boolean
-  stroke: { color: string; width: number } | null
+  stroke: { color: string; width: number; join?: 'round' | 'miter' } | null
   shadow: { color: string; blur: number; x: number; y: number } | null
   background: { color: string; padding: number; radius: number } | null
+  glow?: number // px of light around the letters, in their own color
 }
 
 export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'arrow' | 'triangle' | 'star'
@@ -105,6 +108,7 @@ export interface CaptionWord {
   start: number
   end: number
   text: string
+  color?: string // instead of the color of the captions, e.g. one per speaker
 }
 export interface CaptionSegment {
   start: number
@@ -112,13 +116,18 @@ export interface CaptionSegment {
   text: string
   words?: CaptionWord[]
 }
-export type CaptionMode = 'phrase' | 'karaoke' | 'word'
+/** build: the words of a phrase fade in one after the other and stay. */
+export type CaptionMode = 'phrase' | 'karaoke' | 'word' | 'build'
 export interface CaptionsData {
   segments: CaptionSegment[]
   preset: string
   mode: CaptionMode
   style: TextStyle
   highlightColor: string
+  /** word: size of a new word, one value for every 1/60 s, instead of the usual pop. */
+  pop?: number[]
+  /** build: seconds in which a word fades in. */
+  fade?: number
 }
 
 export interface Clip {
@@ -221,6 +230,8 @@ export interface Project {
   clips: Clip[]
   assets: Asset[]
   markers: Marker[]
+  /** The last edit made in a style, so that it can be corrected and made again. */
+  mimic?: { edit: MimicEdit; clips: string[] }
 }
 
 /** On-disk project file: the project plus slow-to-compute data. */
